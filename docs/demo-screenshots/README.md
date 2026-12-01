@@ -1,3 +1,4 @@
-# Demo screenshots
+# Demo images
 
-Screens of the POS taken on a local copy with demo (seed) data, for the Backup POS demo slides. No real stores, customers or sales.
+- `lok-logo-white.png`: the white LOK logo as a PNG (for slides; Canva cannot draw Khmer text in SVG files).
+- `login-lok.jpg`: the login page with the LOK logo, taken on a local copy with demo data.
