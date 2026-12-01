@@ -1,0 +1,7 @@
+<svg viewBox="10 10 290 140" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="LOK white logo">
+  <!-- White version of the LOK logo, for dark-blue backgrounds (login panel, admin sidebar) -->
+  <rect x="20" y="20" width="120" height="120" rx="26.4" fill="#FFFFFF" />
+  <path d="M52 44H74V96H104L110 91L116 96L122 91L128 96V116L122 111L116 116L110 111L104 116H52V44Z" fill="#1E3A8A" />
+  <text x="166" y="86" fill="#FFFFFF" font-family="Poppins, Montserrat, Arial, sans-serif" font-size="48" font-weight="700" letter-spacing="4">LOK</text>
+  <text x="166" y="128" fill="#FFFFFF" font-family="'Noto Sans Khmer', 'Kantumruy Pro', 'Khmer OS', 'Khmer UI', sans-serif" font-size="30" font-weight="600">លក់</text>
+</svg>
