@@ -58,7 +58,7 @@ async function submit() {
 <template>
   <div class="login">
     <aside class="brand">
-      <div class="brand-top"><span class="brand-logo"><img src="/favicon_logo.svg" alt="LOK លក់" /></span></div>
+      <div class="brand-top"><span class="brand-logo"><img src="/logo_white.svg" alt="LOK លក់" /></span></div>
       <div class="brand-mid">
         <div class="kh">សូមស្វាគមន៍</div>
         <h2>Fresh coffee,<br />fast checkout.</h2>
@@ -137,9 +137,9 @@ async function submit() {
 .top { display: flex; justify-content: space-between; align-items: center; }
 .logo { width: 44px; height: 44px; }
 .logo img { display: block; width: 100%; height: 100%; filter: drop-shadow(0 6px 12px rgba(30, 58, 138, .3)); }
-/* the detailed logo has dark-blue text, so it sits on a white card on the blue panel */
-.brand-logo { display: inline-block; background: #fff; border-radius: 18px; padding: 4px 8px 4px 4px; box-shadow: 0 10px 30px rgba(15, 23, 42, .25); }
-.brand-logo img { display: block; height: 64px; width: auto; }
+/* the white LOK logo sits straight on the blue panel */
+.brand-logo { display: inline-block; }
+.brand-logo img { display: block; height: 76px; width: auto; filter: drop-shadow(0 8px 20px rgba(15, 23, 42, .25)); }
 h1 { margin: 0; font-size: 26px; }
 p { margin: 4px 0 0; }
 .signin { padding: 12px; font-size: 16px; font-weight: 700; margin-top: 4px; }

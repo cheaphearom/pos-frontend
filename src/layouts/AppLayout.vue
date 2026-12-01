@@ -109,7 +109,7 @@ async function logout() {
 <template>
   <div class="shell" :class="{ open, cashier }">
     <aside v-if="!cashier" class="sidebar">
-      <div class="brand"><span class="logo"><img src="/favicon.svg" alt="" /></span><span>POS Admin<small>{{ app.currentStore?.name }}</small></span></div>
+      <div class="brand"><img class="wordmark" src="/logo_white.svg" alt="LOK លក់" /><small>{{ app.currentStore?.name }}</small></div>
       <nav>
         <div v-for="s in visible" :key="s.title" class="nav-section">
           <div class="nav-title">{{ s.title }}</div>
@@ -182,10 +182,9 @@ async function logout() {
   position: sticky; top: -16px; z-index: 2; display: flex; align-items: center; gap: 10px; color: #fff; font-weight: 800; font-size: 17px;
   height: 60px; margin: -16px -12px 12px; padding: 0 20px; background: var(--sidebar); border-bottom: 1px solid rgba(255, 255, 255, .08);
 }
-.brand > span:last-child { display: grid; line-height: 1.2; }
-.brand small { font-size: 11.5px; font-weight: 500; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
-.logo { width: 36px; height: 36px; flex-shrink: 0; }
-.logo img { display: block; width: 100%; height: 100%; }
+/* the white LOK logo (tile, LOK and លក់), with the current store beside it */
+.brand .wordmark { display: block; height: 40px; width: auto; flex-shrink: 0; }
+.brand small { font-size: 11.5px; font-weight: 500; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100px; line-height: 1.25; }
 .nav-section { margin-bottom: 14px; }
 .nav-title { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; opacity: .5; padding: 6px 10px; }
 .nav-item {
