@@ -7,6 +7,25 @@
  * only the receipt: no invisible POS screen behind it, no blank page after it, no wasted paper.
  * The paper size comes from the printer (80 mm roll); only the margins are set here.
  */
+/**
+ * The app's styles as one inline <style>, read from the sheets already loaded on the page.
+ * Copying <link> tags instead makes the frame download the CSS files again, which fails offline
+ * (the receipt then prints as plain unstyled text). Sheets from another site (Google Fonts) can't be
+ * read; their <link> is kept, and the printout falls back to a system font if it doesn't load.
+ */
+function appStyles(): string {
+  const links: string[] = [];
+  let css = '';
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      css += Array.from(sheet.cssRules, (r) => r.cssText).join('\n') + '\n';
+    } catch {
+      if (sheet.href) links.push(`<link rel="stylesheet" href="${sheet.href.replace(/"/g, '&quot;')}">`);
+    }
+  }
+  return `${links.join('\n')}<style>${css.replace(/<\/style/gi, '<\\/style')}</style>`;
+}
+
 export function printElement(el: Element | null | undefined, widthMm = 72): void {
   if (!el) return;
   const frame = document.createElement('iframe');
@@ -14,7 +33,7 @@ export function printElement(el: Element | null | undefined, widthMm = 72): void
   frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
   document.body.appendChild(frame);
   const doc = frame.contentDocument!;
-  const styles = [...document.querySelectorAll('style, link[rel="stylesheet"]')].map((n) => n.outerHTML).join('\n');
+  const styles = appStyles();
   doc.open();
   doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>Receipt</title>${styles}
 <style>
