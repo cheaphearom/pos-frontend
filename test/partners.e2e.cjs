@@ -2,7 +2,7 @@
 // Proprietary and confidential: see the LICENSE file.
 // Browser test: delivery partners.
 //  - admin: partners page, store group codes, partner prices on the product screen, bulk by partner
-//  - POS: Delivery → partner → order number → partner prices → "Paid by GRAB" → receipt with the order number
+//  - POS: Delivery → partner → order number → partner prices (no promotions, no member) → "Paid by GRAB" → receipt with the order number
 //  - admin: sales list by partner, partners report
 // Needs: seed data (GRAB, FOODPANDA, NHAM24; PP01 in a group; cashier1), API on :3000, vite preview on :4173, Playwright.
 const { chromium } = require('playwright');
@@ -29,7 +29,10 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   // ── Admin
   const adm = await newPage();
   const tok = await login(adm, 'admin@pos.local');
-  const call = async (method, path, body) => (await fetch(API + path, { method, headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json();
+  const call = async (method, path, body) => {
+    const t = await (await fetch(API + path, { method, headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).text();
+    try { return JSON.parse(t); } catch { return t; } // DELETE answers with no body
+  };
   const partners = await call('GET', '/delivery-partners');
   const grab = partners.find((p) => p.code === 'GRAB'), nham = partners.find((p) => p.code === 'NHAM24');
   const pp01 = (await call('GET', '/stores')).find((s) => s.code === 'PP01');
@@ -77,7 +80,8 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await shot(adm, 'dp-4-bulk-partner');
   await adm.keyboard.press('Escape');
 
-  // ── POS: a GRAB order
+  // ── POS: a GRAB order (with a 50% promotion on the water: walk-in only)
+  const promo = await call('POST', '/promotions', { name: 'Partner e2e 50%', type: 'PERCENT_OFF', value: 50, productIds: [water.id], storeIds: [pp01.id] });
   const pos = await newPage();
   await login(pos, 'cashier1@pos.local');
   await pos.goto(W + '/pos'); await pos.waitForSelector('.tile'); await pos.waitForTimeout(1500);
@@ -90,6 +94,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await pos.locator('.tile', { hasText: 'Mineral Water' }).first().click(); await pos.waitForTimeout(300);
   const lineText = async () => (await pos.locator('.cart-panel').innerText());
   ok((await lineText()).includes('$' + Number(water.price).toFixed(2)), `walk-in price in the cart (${water.price})`);
+  ok(await pos.locator('.cart-panel .promo').count() > 0, 'walk-in cart: the 50% promotion applies');
   ok(await pos.locator('[data-test=ot-delivery]').count() === 1, 'the POS has a Delivery button');
   await pos.locator('[data-test=ot-delivery]').click(); await pos.waitForTimeout(400);
   ok(await pos.locator('[data-test=partner-dlg]').count() === 1, 'Delivery opens the partner window');
@@ -103,6 +108,10 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   ok(await pos.locator('[data-test=partner-banner]').count() === 1 && (await pos.locator('[data-test=ot-delivery]').innerText()).includes(orderNo), `cart shows GRAB #${orderNo}`);
   ok((await lineText()).includes('$' + grabPrice.toFixed(2)), `the cart is priced at the GRAB price (${grabPrice})`);
   ok((await pos.locator('.tile', { hasText: 'Mineral Water' }).first().innerText()).includes('$' + grabPrice.toFixed(2)), 'product tiles show the GRAB price');
+  ok(await pos.locator('.cart-panel .promo').count() === 0, 'GRAB cart: no promotion');
+  ok(await pos.locator('[data-test=partner-no-member]').count() === 1, 'GRAB cart: "no member, points or promotions" instead of Add member');
+  await pos.keyboard.press('F4'); await pos.waitForTimeout(400);
+  ok(await pos.locator('.p-toast-message', { hasText: 'No member' }).count() > 0, 'F4 on a GRAB order: no member window, a message instead');
   await shot(pos, 'dp-6-pos-cart');
 
   // pay: Paid by GRAB
@@ -132,7 +141,8 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   ok(await rep.count() === 1 && (await rep.innerText()).includes('GRAB'), 'Reports: Delivery partners card with GRAB');
   if (await rep.count()) { await rep.scrollIntoViewIfNeeded(); await shot(adm, 'dp-10-report'); }
 
-  // clean up: void the test sale, NHAM24 back to the walk-in price
+  // clean up: the promotion, void the test sale, NHAM24 back to the walk-in price
+  await call('DELETE', `/promotions/${promo.id}`);
   if (sale) await call('POST', `/sales/${sale.id}/void`, { reason: 'partner e2e test' });
   await call('PUT', `/delivery-partners/products/${water.id}`, { rows: [{ partnerId: nham.id, groupId: group.id, price: null }] });
 

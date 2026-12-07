@@ -78,6 +78,10 @@ Prices: **partner price in the store's group → store group price → normal pr
 (see *Prices* below). Partner orders work offline too: the partner list and prices are in the POS's saved catalogue.
 Held carts keep the partner.
 
+No promotions, coupons or member points on partner orders (the partner sets the price): choosing **Delivery** removes
+a member, coupon or points already on the cart, and **Add member** / **F4** are not offered. The server applies the
+same rule. Manual discounts follow the usual cashier limits.
+
 ## Café mode (coffee shops)
 
 Turn on **Café mode** for a store (Stores page). Then:
