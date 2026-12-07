@@ -87,8 +87,10 @@ function printReceipt() {
 const refundDlg = ref(false);
 const refunding = ref(false);
 const refund = reactive({ method: 'CASH', restock: true, reason: '', lines: [] as { id: string; name: string; max: number; unit: number; quantity: number }[] });
+// A delivery partner order is refunded by the partner (never cash from the drawer); "Paid by partner" is only for those.
+const refundMethods = computed(() => PAYMENT_METHODS.filter((x) => x !== 'DELIVERY_PARTNER'));
 function openRefund() {
-  refund.method = 'CASH';
+  refund.method = sale.value.partner ? 'DELIVERY_PARTNER' : 'CASH';
   refund.restock = true;
   refund.reason = '';
   refund.lines = sale.value.items
@@ -105,7 +107,8 @@ function doRefund() {
     refunding.value = true;
     try {
       const r = await api.post(`/sales/${sale.value.id}/refunds`, { items, method: refund.method, restock: refund.restock, reason: refund.reason || undefined, approvalId });
-      notify.success('Refund done', `${r.refundNo}: give back ${m(r.amount)}`);
+      const pc = sale.value.partner?.code;
+      notify.success('Refund done', pc ? `${r.refundNo}: ${m(r.amount)} by ${pc} (no money from the drawer)` : `${r.refundNo}: give back ${m(r.amount)}`);
       refundDlg.value = false;
       await open(sale.value.id);
       list.load();
@@ -220,7 +223,11 @@ onMounted(() => {
         </DataTable>
         <Button label="Refund everything" size="small" text @click="refundAll" style="justify-self: start" />
         <div class="form-2">
-          <div class="field"><label>Give money back by</label><Select v-model="refund.method" :options="[...PAYMENT_METHODS]" :option-label="(o: string) => humanize(o)" /></div>
+          <div v-if="sale?.partner" class="field" data-test="refund-partner">
+            <label>Give money back by</label>
+            <div class="small"><b>{{ sale.partner.code }}</b> (paid by partner): {{ sale.partner.code }} refunds the customer and pays the shop less. No money from the drawer.</div>
+          </div>
+          <div v-else class="field"><label>Give money back by</label><Select v-model="refund.method" :options="refundMethods" :option-label="(o: string) => humanize(o)" data-test="refund-method" /></div>
           <div class="field"><label>Reason</label><InputText v-model="refund.reason" placeholder="Damaged, wrong item…" /></div>
         </div>
         <label class="row"><ToggleSwitch v-model="refund.restock" /> Put items back into stock</label>
