@@ -382,7 +382,7 @@ function openTopup(card?: any) {
   if (!online.value) return notify.error('Top-ups need an internet connection');
   if (!shift.value) { shiftDlg.value = true; return; } // the cash goes into this shift's drawer
   Object.assign(top, { code: '', card: card ?? (cart.wallet ? { ...cart.wallet } : null), amount: 10, method: 'CASH', reference: '', clientRef: uuid(), busy: false });
-  topDlg.value = true;
+  topField.value = 'amount'; topDlg.value = true;
 }
 async function findTopupCard() {
   try {
@@ -674,6 +674,55 @@ const custKbValue = computed<string>({
   set: (v) => { if (custField.value === 'code') custCode.value = v; else (newCust as any)[custField.value] = v; },
 });
 const noOsKeyboard = computed(() => (touch.value ? { pcInputText: { root: { inputmode: 'none' } } } : undefined));
+
+// ───────────── Touch tills: on-screen keyboard for every text box in a popup ─────────────
+// Boxes with their own keypad (member search, table number, amounts) are skipped; the box being typed in is highlighted.
+const kbEl = ref<HTMLInputElement | null>(null);
+const kbHost = ref<HTMLElement | null>(null);
+const kbText = ref('');
+const KB_TYPES = ['text', 'search', 'tel', 'email', 'url'];
+function kbSync() { if (kbEl.value) kbText.value = kbEl.value.value; }
+function kbClose() {
+  kbEl.value?.classList.remove('pad-target');
+  kbEl.value?.removeEventListener('input', kbSync);
+  kbEl.value = null;
+  kbHost.value = null;
+}
+function onFocusIn(e: FocusEvent) {
+  const el = e.target;
+  if (!touch.value || !(el instanceof HTMLInputElement)) return;
+  const host = el.closest('.p-dialog-content') as HTMLElement | null;
+  const own = el.closest('.p-inputnumber, [data-own-kb]') || (el.inputMode === 'none' && !el.dataset.dlgKb);
+  if (!host || own || !KB_TYPES.includes(el.type)) { if (el !== kbEl.value) kbClose(); return; }
+  if (el === kbEl.value) return;
+  kbClose();
+  el.dataset.dlgKb = '1';
+  el.inputMode = 'none'; // no Windows / tablet keyboard on top of ours
+  el.classList.add('pad-target');
+  el.addEventListener('input', kbSync);
+  kbEl.value = el;
+  kbHost.value = host;
+  kbText.value = el.value;
+}
+function kbWrite(v: string) {
+  const el = kbEl.value;
+  if (!el) return;
+  el.value = v;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  kbText.value = el.value;
+}
+function kbEnter() {
+  const el = kbEl.value;
+  if (!el) return;
+  if (el.form) el.form.requestSubmit();
+  else el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+}
+// a popup closed, or the box went away: hide the keyboard
+// (the watch that closes the keyboard with its popup is set up in onMounted: anyDialogOpen reads refs declared further down)
+// Cash in/out and top-up: the number pad types the amount, the keyboard the text boxes
+const cashField = ref<'amount' | 'text'>('amount');
+const topField = ref<'amount' | 'text'>('amount');
+function toCashReason() { cashField.value = 'text'; nextTick(() => document.getElementById('cash-reason')?.focus()); }
 async function loadShift() {
   try {
     shift.value = await api.get('/shifts/current', { storeId: app.currentStoreId });
@@ -996,7 +1045,7 @@ const cashUsdValue = computed(() => (cashForm.currency === 'KHR' && khrRate.valu
 function openCash(type: 'PAY_IN' | 'PAY_OUT') {
   if (!shift.value) { shiftDlg.value = true; return; }
   Object.assign(cashForm, { type, currency: 'USD', amount: 0, reason: '', busy: false });
-  cashDlg.value = true;
+  cashField.value = 'amount'; cashDlg.value = true;
 }
 function saveCash() {
   if (!cashForm.amount || cashForm.reason.trim().length < 3) return notify.error('Enter the amount and the reason');
@@ -1239,6 +1288,8 @@ onMounted(async () => {
     loadLoyalty().catch(() => undefined);
   }, 5 * 60_000);
   window.addEventListener('keydown', onKey);
+  document.addEventListener('focusin', onFocusIn);
+  watch([() => anyDialogOpen.value, touch], () => nextTick(() => { if (!touch.value || !kbEl.value?.isConnected || !kbHost.value?.isConnected) kbClose(); }));
 });
 onBeforeUnmount(() => {
   clearInterval(onlineTimer);
@@ -1248,6 +1299,8 @@ onBeforeUnmount(() => {
   clearInterval(syncTimer);
   clearInterval(clock);
   window.removeEventListener('keydown', onKey);
+  document.removeEventListener('focusin', onFocusIn);
+  kbClose();
 });
 
 async function logout() {
@@ -1423,6 +1476,12 @@ async function logout() {
       </section>
     </div>
 
+    <!-- On-screen keyboard inside the popup whose text box is being typed in (touch tills) -->
+    <Teleport v-if="touch && kbHost" :to="kbHost">
+      <TouchKeyboard :model-value="kbText" :max-length="kbEl && kbEl.maxLength > 0 ? kbEl.maxLength : 200" enter-label="OK" class="dlg-kb" data-test="dlg-kb"
+        @update:model-value="kbWrite" @enter="kbEnter" @close="kbClose" />
+    </Teleport>
+
     <PosOptions v-model:visible="optDlg" :product="optProduct" :groups="optGroupsFor" :currency="cur" @add="onOptionsChosen" />
     <PosPayment v-model:visible="payment" :parts="payParts" :amount-due="amountDue" :currency="cur" :busy="paying" :store-id="app.currentStoreId!" :khqr-enabled="!!(store as any)?.khqrAccountId" :wallet-card="cart.wallet" :voucher="cart.voucher" :khr-rate="khrRate" @pay="complete" @progress="payProgress = $event" />
 
@@ -1513,10 +1572,14 @@ async function logout() {
         <SelectButton v-model="cashForm.type" :options="[{ l: 'Cash out', v: 'PAY_OUT' }, { l: 'Cash in', v: 'PAY_IN' }]" option-label="l" option-value="v" :allow-empty="false" />
         <SelectButton v-if="khrRate" v-model="cashForm.currency" :options="[{ l: 'Dollars', v: 'USD' }, { l: 'Riel', v: 'KHR' }]" option-label="l" option-value="v" :allow-empty="false" />
         <div class="field"><label>Amount</label>
-          <InputNumber v-if="cashForm.currency === 'KHR'" v-model="cashForm.amount" :min="0" :step="100" prefix="៛" fluid autofocus />
-          <InputNumber v-else v-model="cashForm.amount" :min="0" :min-fraction-digits="2" :max-fraction-digits="2" fluid autofocus />
+          <InputNumber v-if="cashForm.currency === 'KHR'" v-model="cashForm.amount" :min="0" :step="100" prefix="៛" fluid autofocus
+            :pt="noOsKeyboard" :class="{ 'pad-target': touch && cashField === 'amount' }" @focus="cashField = 'amount'" @click="cashField = 'amount'" />
+          <InputNumber v-else v-model="cashForm.amount" :min="0" :min-fraction-digits="2" :max-fraction-digits="2" fluid autofocus
+            :pt="noOsKeyboard" :class="{ 'pad-target': touch && cashField === 'amount' }" @focus="cashField = 'amount'" @click="cashField = 'amount'" />
         </div>
-        <div class="field"><label>Reason *</label><InputText v-model="cashForm.reason" maxlength="200" :placeholder="cashForm.type === 'PAY_OUT' ? 'Ice delivery, bank drop…' : 'Extra float, change from the bank…'" /></div>
+        <NumPad v-if="touch && cashField === 'amount'" v-model="cashForm.amount" :decimals="cashForm.currency === 'KHR' ? 0 : 2" enter-label="Next" data-test="cash-pad"
+          @enter="toCashReason" />
+        <div class="field"><label for="cash-reason">Reason *</label><InputText id="cash-reason" @focus="cashField = 'text'" v-model="cashForm.reason" maxlength="200" :placeholder="cashForm.type === 'PAY_OUT' ? 'Ice delivery, bank drop…' : 'Extra float, change from the bank…'" /></div>
         <small v-if="cashForm.type === 'PAY_OUT' && auth.role === 'CASHIER' && (store as any)?.cashOutNeedsApproval !== false" class="muted">Cash out needs a manager PIN.</small>
         <div class="row" style="justify-content: flex-end">
           <Button label="Cancel" text severity="secondary" @click="cashDlg = false" />
@@ -1634,7 +1697,7 @@ async function logout() {
       <template v-else>
         <SelectButton v-model="heldTab" :options="heldTabs" option-label="l" option-value="v" :allow-empty="false" class="held-tabs" data-test="held-tabs" />
         <p v-if="cart.lines.length" class="small muted" style="margin: 8px 0 0">Recall puts the sale now in the cart on hold first.</p>
-        <div class="hlist">
+        <div class="hlist held-scroll" data-test="held-list">
           <div v-for="{ h, i, sum, qty: n } in heldView.filter((x) => heldTab === 'ALL' || heldType(x.h) === heldTab)" :key="h.clientRef" class="hrow" data-test="held-card">
             <span class="lpill" :class="heldType(h) === 'DINE_IN' ? 'dine' : 'take'"><i :class="heldType(h) === 'DINE_IN' ? 'pi pi-users' : 'pi pi-shopping-bag'" /> {{ heldLabel(h) }}</span>
             <div class="hwho">
@@ -1894,10 +1957,12 @@ async function logout() {
             <span><b>{{ top.card.customer?.name ?? 'Wallet card' }}</b> <span class="mono muted">{{ cardShort(top.card.cardNumber) }}</span></span>
             <span>Balance <b>{{ m(top.card.balance) }}</b></span>
           </div>
-          <div class="field"><label>Amount</label><InputNumber v-model="top.amount" :min="0.01" :min-fraction-digits="2" fluid autofocus /></div>
+          <div class="field"><label>Amount</label><InputNumber v-model="top.amount" :min="0.01" :min-fraction-digits="2" fluid autofocus
+            :pt="noOsKeyboard" :class="{ 'pad-target': touch && topField === 'amount' }" @focus="topField = 'amount'" @click="topField = 'amount'" /></div>
+          <NumPad v-if="touch && topField === 'amount'" v-model="top.amount" :decimals="2" enter-label="Top up" data-test="top-pad" @enter="doTopup" />
           <div class="row" style="flex-wrap: wrap"><Button v-for="a in [5, 10, 20, 50, 100]" :key="a" :label="m(a)" size="small" severity="secondary" outlined @click="top.amount = a" /></div>
           <div class="field"><label>Customer pays by</label><SelectButton v-model="top.method" :options="['CASH', 'KHQR', 'CARD', 'BANK_TRANSFER']" :option-label="(o: string) => humanize(o)" :allow-empty="false" /></div>
-          <div v-if="top.method !== 'CASH'" class="field"><label>Reference (after checking the payment)</label><InputText v-model="top.reference" /></div>
+          <div v-if="top.method !== 'CASH'" class="field"><label>Reference (after checking the payment)</label><InputText v-model="top.reference" @focus="topField = 'text'" /></div>
           <div class="row" style="justify-content: space-between">
             <Button label="Other card" text severity="secondary" @click="top.card = null" />
             <Button type="submit" :label="`Top up ${m(top.amount)}`" icon="pi pi-check" :loading="top.busy" />
@@ -2080,6 +2145,21 @@ kbd { font: inherit; font-size: 11px; font-weight: 700; border: 1px solid var(--
 .split-step b { min-width: 32px; text-align: center; font-size: 16px; }
 .split-eq { align-items: center; gap: 12px; }
 .big-n { font-size: 28px; }
+/* Held list: every row the same height; the list scrolls instead of growing the popup */
+.held-scroll { height: min(420px, 55vh); overflow-y: auto; align-content: start; padding-right: 4px; overscroll-behavior: contain; }
+.held-scroll > .hrow { height: 64px; flex: 0 0 64px; box-sizing: border-box; }
+/* Easy to see which box is being typed in */
+.p-inputtext:focus, .p-inputnumber :deep(input:focus), .pad-target.p-inputtext {
+  border-color: var(--p-primary-color); border-width: 2px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--p-primary-color) 25%, transparent);
+  background: color-mix(in srgb, var(--p-primary-color) 6%, var(--p-inputtext-background, #fff));
+}
+.pad-target :deep(input) { border-width: 2px; }
+/* Selected choice in a toggle group: solid colour so it stands out */
+.p-selectbutton :deep(.p-togglebutton-checked) { background: var(--p-primary-color); border-color: var(--p-primary-color); color: var(--p-primary-contrast-color, #fff); }
+.p-selectbutton :deep(.p-togglebutton-checked .p-togglebutton-content) { background: transparent; color: inherit; box-shadow: none; font-weight: 700; }
+/* On-screen keyboard shown inside a popup */
+.dlg-kb { margin-top: 12px; }
 @media (max-width: 560px) { .hrow { flex-wrap: wrap; } .hact { width: 100%; justify-content: flex-end; } }
 .lpill { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; padding: 4px 10px; border-radius: 999px; }
 .lpill.dine { background: color-mix(in srgb, var(--p-primary-color) 14%, var(--surface)); color: var(--p-primary-color); }
