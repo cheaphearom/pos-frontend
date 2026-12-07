@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { printElement } from '@/utils/print';
 import { computed, onMounted, reactive, ref } from 'vue';
+import { forgetPartnerOrder } from '@/pos/partnerOrders';
 import { useRoute } from 'vue-router';
 import { api } from '@/api/client';
 import { PAYMENT_METHODS } from '@/api/types';
@@ -71,6 +72,7 @@ function doVoid() {
     voiding.value = true;
     try {
       await api.post(`/sales/${sale.value.id}/void`, { reason: voidForm.reason.trim(), restock: voidForm.restock, approvalId });
+      forgetPartnerOrder(sale.value.receiptNo); // a voided partner order frees its order number on this till
       notify.success('Sale voided', `${sale.value.receiptNo}: give back ${m(sale.value.amountDue)} by ${humanize(sale.value.payments[0]?.method ?? 'CASH')}`);
       voidDlg.value = false;
       await open(sale.value.id);
@@ -129,7 +131,7 @@ onMounted(() => {
     </div>
     <div class="card">
       <div class="toolbar">
-        <IconField><InputIcon class="pi pi-search" /><InputText v-model="list.filters.search" placeholder="Receipt no. or OFF-7K2F-0002" v-tooltip.bottom="'A receipt number, or the number on an offline receipt: OFF-7K2F-0002 (one sale), OFF-7K2F (one till), OFF (all offline)'" /></IconField>
+        <IconField><InputIcon class="pi pi-search" /><InputText v-model="list.filters.search" placeholder="Receipt, partner order no. or OFF-…" v-tooltip.bottom="'A receipt number, a delivery partner order number, or the number on an offline receipt: OFF-7K2F-0002 (one sale), OFF-7K2F (one till), OFF (all offline)'" /></IconField>
         <Select v-model="list.filters.status" :options="statuses" option-label="l" option-value="v" placeholder="All statuses" show-clear />
         <DateRange v-model:from="list.filters.from" v-model:to="list.filters.to" />
         <Select v-if="partners.length" v-model="list.filters.partnerId" :options="partners" :option-label="(p: any) => `${p.code} · ${p.name}`" option-value="id" placeholder="All orders" show-clear data-test="partner-filter" />

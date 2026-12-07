@@ -128,6 +128,20 @@ ticket show the partner and order number. Partner orders work offline too: the p
 in the POS catalogue. A partner order cannot be split. **Sales** has a partner filter, and **Reports** has a
 Delivery partners card (orders, net sales, what each partner owes, its commission and the net due).
 
+**At the till (delivery partners).**
+- **Same order number twice**: refused when the cashier confirms the order number, not at payment. Offline, the till
+  checks its own sales waiting to upload and the partner orders it made in the last 3 days.
+- **Find** (top bar): type a receipt number or the partner's order number (e.g. from a complaint) to open the sale,
+  reprint it or refund it. **Sales** also searches by partner order number.
+- **Delivery sold out** (top bar): products not offered on partner orders in this store, kept for walk-in customers.
+  On a partner order their tiles say "Not for delivery" and cannot be added. Any staff member can switch it; it stays
+  until switched back (remember to switch it in the partner's app too).
+- **Riders** (café mode stores): partner orders on the barista screen are marked with the partner and order number;
+  **Ready for rider** puts them in Ready with "Waiting for the Grab rider · 4m", and **Rider picked up** closes them.
+  The till's **Riders waiting** button lists them and can mark one picked up.
+- **X and Z reports** have a *Delivery partners* section: orders and amount per partner (and its refunds), to check
+  against each partner's tablet before closing.
+
 **Settlement.** Each partner has a **commission %** (edit window on the Delivery partners page): the share of what it
 pays (order total incl. tax) it keeps. A new % applies to new orders only. The partner pays head office, so each
 partner card shows **one balance for all stores**: owes − commission − payouts recorded. **Payouts** records what the
