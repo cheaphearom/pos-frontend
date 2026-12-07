@@ -51,6 +51,16 @@ const payLabel = (p: any) => (p.currency === 'KHR' ? `Cash ${formatKhr(p.tendere
     <div v-for="t in r.walletTopups" :key="'t' + t.method" class="row2 small"><span>Wallet top-ups · {{ humanize(t.method) }} ({{ t.count }})</span><span>{{ m(t.amount) }}</span></div>
     <div v-for="v in r.voucherSales" :key="'v' + v.method" class="row2 small"><span>Vouchers sold · {{ humanize(v.method) }} ({{ v.count }})</span><span>{{ m(v.amount) }}</span></div>
 
+    <template v-if="r.partners?.length">
+      <div class="sep" />
+      <div class="h">Delivery partners</div>
+      <div class="small">Paid by the partner, not in the drawer: check against each partner's tablet.</div>
+      <template v-for="p in r.partners" :key="'dp' + p.code">
+        <div class="row2" data-test="reg-partner"><span>{{ p.code }} ({{ p.count }})</span><span>{{ m(p.amount) }}</span></div>
+        <div v-if="p.refunded" class="row2 small"><span>{{ p.code }} refunds</span><span>−{{ m(p.refunded) }}</span></div>
+      </template>
+    </template>
+
     <template v-if="r.cash.movements.length">
       <div class="sep" />
       <div class="h">Cash in / out</div>

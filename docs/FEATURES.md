@@ -82,6 +82,20 @@ No promotions, coupons or member points on partner orders (the partner sets the 
 a member, coupon or points already on the cart, and **Add member** / **F4** are not offered. The server applies the
 same rule. Manual discounts follow the usual cashier limits.
 
+**At the till (delivery partners).**
+- **Same order number twice**: refused when the cashier confirms the order number, not at payment. Offline, the till
+  checks its own sales waiting to upload and the partner orders it made in the last 3 days.
+- **Find** (top bar): type a receipt number or the partner's order number (e.g. from a complaint) to open the sale,
+  reprint it or refund it. **Sales** also searches by partner order number.
+- **Delivery sold out** (top bar): products not offered on partner orders in this store, kept for walk-in customers.
+  On a partner order their tiles say "Not for delivery" and cannot be added. Any staff member can switch it; it stays
+  until switched back (remember to switch it in the partner's app too).
+- **Riders** (café mode stores): partner orders on the barista screen are marked with the partner and order number;
+  **Ready for rider** puts them in Ready with "Waiting for the Grab rider · 4m", and **Rider picked up** closes them.
+  The till's **Riders waiting** button lists them and can mark one picked up.
+- **X and Z reports** have a *Delivery partners* section: orders and amount per partner (and its refunds), to check
+  against each partner's tablet before closing.
+
 **Settling with the partner (head office).** Each partner has a **commission %**: the share of what it pays for an
 order (total incl. tax, after refunds) that it keeps. Each order keeps the % it was made with. The partner pays head
 office for all stores together, so the **Delivery partners** page shows one **balance due** per partner (owes −
@@ -101,7 +115,8 @@ Turn on **Café mode** for a store (Stores page). Then:
   options that belong to the drink) and prices them, so totals always match.
 - Every order gets a daily **queue number** (A001, A002… restarting each day in `REPORT_TIMEZONE`), printed big on
   the receipt and shown on the customer display.
-- **Barista screen** (`/kitchen`, or *Barista screen* in the menu): New → Preparing → Ready → Picked up, with options,
+- **Barista screen** (`/kitchen`, or *Barista screen* in the menu): New → Preparing → Ready → Picked up (delivery
+  partner orders: Ready for rider → Rider picked up, with the time the rider has been awaited), with options,
   notes, table, minutes waiting (amber after 5, red after 10) and a beep for new orders. Updates every 3 seconds.
 - **Pickup board** (`/board?store=PP01`): put it on a TV. Shows *Preparing* and *Ready – please collect* numbers.
   It needs no login and shows only queue numbers.
@@ -333,7 +348,8 @@ forwarding `/api` to the API server. All routes should fall back to `index.html`
   more than the drawer should hold. The shift's expected dollar and riel drawers include these moves.
 - **X report** (POS top bar, or Shifts → a shift): the shift so far — sales, gross, promotions, coupons, manual
   discounts, tax, points, net, refunds and voids, payments by method (riel cash with the riel amount), wallet top-ups,
-  vouchers sold, every cash in / out with who approved it, the dollar and riel drawer, top items and sales by hour.
+  vouchers sold, orders per delivery partner, every cash in / out with who approved it, the dollar and riel drawer,
+  top items and sales by hour.
   It changes nothing and can be printed any time (80 mm).
 - **Z report** (Selling → End of day (Z), managers): closes a store's business day. Every shift opened that day must
   be closed first. The Z gets the next number for the store (**PP01-Z0001**, …), the figures are saved and never

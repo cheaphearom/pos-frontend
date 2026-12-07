@@ -1,6 +1,9 @@
 <!-- Copyright (c) 2026 Chea Phearom. All rights reserved. Proprietary and confidential: see the LICENSE file. -->
 <script setup lang="ts">
-/** Barista / kitchen screen: live café orders from the POS and online, New → Preparing → Ready → Done. */
+/**
+ * Barista / kitchen screen: live café orders from the POS and online, New → Preparing → Ready → Done.
+ * Delivery partner orders (Grab, foodpanda…): Ready = waiting for the rider, Done = picked up by the rider.
+ */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '@/api/client';
@@ -77,6 +80,15 @@ const next: Record<string, { to: string; label: string; icon: string }> = {
   READY: { to: 'COMPLETED', label: 'Picked up', icon: 'pi pi-check-circle' },
   COMPLETED: { to: 'READY', label: 'Recall', icon: 'pi pi-undo' },
 };
+/** Delivery partner orders: the rider collects them */
+const nextFor = (o: any) => {
+  if (!o.partner) return next[o.kitchenStatus];
+  if (o.kitchenStatus === 'PREPARING') return { ...next.PREPARING, label: 'Ready for rider' };
+  if (o.kitchenStatus === 'READY') return { ...next.READY, label: 'Rider picked up', icon: 'pi pi-car' };
+  return next[o.kitchenStatus];
+};
+const waited = (o: any) => (o.readyAt ? Math.max(0, Math.floor((now.value - new Date(o.readyAt).getTime()) / 60000)) : 0);
+const ridersWaiting = computed(() => orders.value.filter((o) => o.partner && o.kitchenStatus === 'READY').length);
 const cols = computed(() => [
   { key: 'NEW', title: 'New', list: orders.value.filter((o) => o.kitchenStatus === 'NEW') },
   { key: 'PREPARING', title: 'Preparing', list: orders.value.filter((o) => o.kitchenStatus === 'PREPARING') },
@@ -111,6 +123,7 @@ onBeforeUnmount(() => {
       <span v-else class="muted">{{ app.currentStore?.name }}</span>
       <span class="spacer" />
       <span class="todo"><b>{{ totalItems }}</b> drink(s) to make</span>
+      <span v-if="ridersWaiting" class="todo riders" data-test="kds-riders"><i class="pi pi-car" /> <b>{{ ridersWaiting }}</b> waiting for a rider</span>
       <span class="clock">{{ clock }}</span>
       <Tag v-if="!connected" severity="danger" value="Connection lost" icon="pi pi-wifi" />
       <Button :label="showDone ? 'Hide done' : 'Show done'" text size="small" @click="showDone = !showDone" />
@@ -123,16 +136,19 @@ onBeforeUnmount(() => {
       <section v-for="c in cols" :key="c.key" class="col" :class="c.key.toLowerCase()">
         <h2><span>{{ c.title }}</span> <span class="count">{{ c.list.length }}</span></h2>
         <div class="list">
-          <article v-for="o in c.list" :key="o.id" class="ticket" :class="age(o)" @click="move(o, next[o.kitchenStatus].to)">
+          <article v-for="o in c.list" :key="o.id" class="ticket" :class="[age(o), { partner: o.partner }]" :data-test="o.partner ? 'kds-partner' : undefined" @click="move(o, nextFor(o).to)">
             <div class="t-head">
               <span class="q">{{ o.queueNo ?? '—' }}</span>
               <span class="t-type">
                 <span class="chip">{{ typeLabel(o) }}</span>
                 <span v-if="o.channel === 'ONLINE'" class="chip online">Online</span>
+                <span v-if="o.partner" class="chip rider">{{ o.partner.code }} #{{ o.partnerOrderNo }}</span>
               </span>
               <span class="t-time"><i class="pi pi-clock" /> {{ minutes(o) }}m</span>
             </div>
             <div v-if="o.customer" class="t-cust"><i class="pi pi-user" /> {{ o.customer.name }}</div>
+            <div v-if="o.partner && o.kitchenStatus === 'READY'" class="t-rider" data-test="kds-rider-wait"><i class="pi pi-car" /> Waiting for the {{ o.partner.name }} rider · {{ waited(o) }}m</div>
+            <div v-else-if="o.partner && o.kitchenStatus === 'COMPLETED' && o.completedAt" class="t-rider done"><i class="pi pi-check" /> Picked up {{ new Date(o.completedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }}</div>
             <ul class="items">
               <li v-for="i in o.items" :key="i.id">
                 <span class="iq">{{ qty(i.quantity) }}×</span>
@@ -146,7 +162,7 @@ onBeforeUnmount(() => {
             <div v-if="o.note" class="note onote">{{ o.note }}</div>
             <div class="t-actions" @click.stop>
               <Button v-if="o.kitchenStatus === 'NEW'" label="Cancel" text severity="danger" size="small" @click="move(o, 'CANCELLED')" />
-              <Button class="go" :label="next[o.kitchenStatus].label" :icon="next[o.kitchenStatus].icon" :severity="o.kitchenStatus === 'PREPARING' ? 'success' : o.kitchenStatus === 'COMPLETED' ? 'secondary' : undefined" @click="move(o, next[o.kitchenStatus].to)" />
+              <Button class="go" :label="nextFor(o).label" :icon="nextFor(o).icon" :severity="o.kitchenStatus === 'PREPARING' ? 'success' : o.kitchenStatus === 'COMPLETED' ? 'secondary' : undefined" data-test="kds-go" @click="move(o, nextFor(o).to)" />
             </div>
           </article>
           <div v-if="!c.list.length" class="empty muted">—</div>
@@ -196,4 +212,10 @@ onBeforeUnmount(() => {
 .t-actions { display: flex; justify-content: flex-end; gap: 6px; align-items: center; }
 .t-actions .go { flex: 1; padding: 12px; font-size: 16px; font-weight: 800; border-radius: 12px; }
 .empty { text-align: center; padding: 30px 10px; }
+.chip.rider { background: color-mix(in srgb, var(--p-green-500) 18%, transparent); color: var(--p-green-700); font-weight: 700; }
+.ticket.partner { border-left: 4px solid var(--p-green-500); }
+.t-rider { margin: 6px 0 2px; font-weight: 600; color: var(--p-green-700); }
+.t-rider.done { color: var(--muted, #64748b); font-weight: 500; }
+.todo.riders { color: var(--p-green-700); }
+:global(.app-dark) .chip.rider, :global(.app-dark) .t-rider, :global(.app-dark) .todo.riders { color: var(--p-green-300); }
 </style>

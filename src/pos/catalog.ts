@@ -25,6 +25,8 @@ export interface CatalogItem {
   optionPrices?: OwnOption[];
   /** Delivery partner prices in this store's group: price null = the walk-in price; own size / option rows */
   partnerPrices?: { partnerId: string; price: string | null; optionPrices: OwnOption[] }[];
+  /** Sold out for delivery partner orders in this store (kept for walk-in customers) */
+  partnerSoldOut?: boolean;
 }
 
 /** A delivery partner (Grab, foodpanda...) the cashier can take orders for */
@@ -113,5 +115,12 @@ export function useCatalog(storeId: string) {
     if (p && p.trackStock) p.stock = String(Number(p.stock) - qty);
   }
 
-  return { items, partners, lastSync, syncing, loadLocal, sync, findCode, search, deduct };
+  /** Sold out for delivery partners, switched at this till: shown at once and kept on this device (offline too). */
+  async function setPartnerSoldOut(productId: string, soldOut: boolean) {
+    const list = items.value.map((p) => (p.id === productId ? { ...p, partnerSoldOut: soldOut } : p));
+    index(list);
+    if (lastSync.value) await idb.set(key, { serverTime: lastSync.value, products: list, partners: partners.value }).catch(() => undefined);
+  }
+
+  return { items, partners, lastSync, syncing, loadLocal, sync, findCode, search, deduct, setPartnerSoldOut };
 }

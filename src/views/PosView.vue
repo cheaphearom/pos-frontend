@@ -37,6 +37,7 @@ import { couponForLines, type CouponRule } from '@shared/coupons';
 import { enqueue, loadQueue, queue, removeFromQueue, reportNow, retryQueued, syncingQueue, syncQueue } from '@/pos/queue';
 import { nextOfflineSeq, offlineReceiptNo, tillCode, tillId } from '@/pos/till';
 import { uuid } from '@/pos/uuid';
+import { findPartnerOrder, forgetPartnerOrder, localPartnerOrder, rememberPartnerOrder } from '@/pos/partnerOrders';
 import { displayChannel, openDisplayWindow, slidesKey, type DisplayState, type PaymentProgress } from '@/pos/display';
 import { useApp } from '@/stores/app';
 import { useAuth } from '@/stores/auth';
@@ -136,6 +137,72 @@ function repriceCart() {
   }
 }
 const partnerDlg = ref(false);
+
+// Sold out for delivery partners (kept for walk-in customers): any staff member switches it, for this store
+const soldDlg = ref(false);
+const soldSearch = ref('');
+const soldBusy = ref<string | null>(null);
+const partnerSoldOut = computed(() => catalog.items.value.filter((x) => x.partnerSoldOut && x.isActive));
+const soldMatches = computed(() => {
+  const q = soldSearch.value.trim().toLowerCase();
+  if (!q) return [];
+  return catalog.items.value.filter((x) => x.isActive && !x.partnerSoldOut && (x.name.toLowerCase().includes(q) || x.sku.toLowerCase().includes(q) || (x.nameKm ?? '').includes(q))).slice(0, 8);
+});
+async function setPartnerSoldOut(p: CatalogItem, soldOut: boolean) {
+  soldBusy.value = p.id;
+  try {
+    await api.put('/products/partner-sold-out', { storeId: app.currentStoreId, productId: p.id, soldOut });
+    await catalog.setPartnerSoldOut(p.id, soldOut);
+    notify.success(soldOut ? `${p.name}: sold out for delivery partners` : `${p.name}: back on delivery orders`, soldOut ? 'Walk-in customers can still buy it.' : '');
+    if (soldOut) soldSearch.value = '';
+  } catch (e) { notify.error(e); } finally { soldBusy.value = null; }
+}
+
+// Riders: delivery partner orders on the kitchen screen. Ready = waiting for the rider; picked up = done.
+const riderOrders = ref<any[]>([]);
+const ridersDlg = ref(false);
+const ridersWaiting = computed(() => riderOrders.value.filter((o) => o.kitchenStatus === 'READY').length);
+let ridersTimer: ReturnType<typeof setInterval> | undefined;
+async function loadRiders() {
+  if (!online.value || !(store.value as any)?.hasKitchen || !activePartners.value.length) { riderOrders.value = []; return; }
+  try {
+    const r = await api.get<{ orders: any[] }>('/kitchen/orders', { storeId: app.currentStoreId });
+    riderOrders.value = r.orders.filter((o) => o.partner && ['NEW', 'PREPARING', 'READY'].includes(o.kitchenStatus));
+  } catch { /* the kitchen list is a help, not a must */ }
+}
+async function riderPickedUp(o: any) {
+  try {
+    await api.post(`/kitchen/orders/${o.id}/status`, { status: 'COMPLETED' });
+    notify.success(`${o.partner.code} #${o.partnerOrderNo} picked up`);
+    await loadRiders();
+  } catch (e) { notify.error(e); }
+}
+const riderWait = (o: any) => Math.max(0, Math.floor((Date.now() - new Date(o.readyAt ?? o.createdAt).getTime()) / 60000));
+
+// Find a sale: by receipt number or by the delivery partner's order number (a partner complaint gives theirs)
+const findDlg = ref(false);
+const findText = ref('');
+const findRows = ref<any[] | null>(null);
+const finding = ref(false);
+function openFind() {
+  findText.value = '';
+  findRows.value = null;
+  findDlg.value = true;
+}
+async function doFind() {
+  const text = findText.value.trim();
+  if (!text) return;
+  finding.value = true;
+  try {
+    const page = await api.get<{ data: any[] }>('/sales', { storeId: app.currentStoreId, search: text, limit: 20 });
+    findRows.value = page.data;
+    if (page.data.length === 1) openFound(page.data[0]);
+  } catch (e) { notify.error(e); } finally { finding.value = false; }
+}
+function openFound(s: any) {
+  findDlg.value = false;
+  router.push({ path: '/sales', query: { receipt: s.receiptNo } });
+}
 const partnerPick = ref<string | null>(null);
 const partnerNo = ref('');
 const partnerNoInput = ref<any>(null);
@@ -147,11 +214,20 @@ function openPartner() {
   partnerDlg.value = true;
   nextTick(() => partnerNoInput.value?.$el?.focus?.());
 }
-function confirmPartner() {
+const checkingPartnerNo = ref(false);
+async function confirmPartner() {
   const p = activePartners.value.find((x) => x.id === partnerPick.value);
   if (!p) return notify.error('Choose the delivery partner');
   const no = partnerNo.value.trim();
   if (!no) return notify.error(`Type the ${p.code} order number`);
+  const kept = cart.lines.filter((l) => catalog.items.value.find((x) => x.id === l.productId)?.partnerSoldOut).map((l) => l.name);
+  if (kept.length) return notify.error(`Sold out for delivery partners: ${[...new Set(kept)].join(', ')}. Remove them from the cart first.`);
+  // the same partner order must not be rung up twice (offline too: this till's own sales are checked)
+  if (!(cart.partner?.id === p.id && (cart.partnerOrderNo ?? '').trim().toLowerCase() === no.toLowerCase())) {
+    checkingPartnerNo.value = true;
+    const dup = await findPartnerOrder(p.id, no, app.currentStoreId ?? undefined).finally(() => (checkingPartnerNo.value = false));
+    if (dup) return notify.error(`${p.code} order ${no} is already rung up (receipt ${dup}). Check the number in the ${p.name} app.`);
+  }
   const changed = cart.partner?.id !== p.id;
   cart.partner = { id: p.id, code: p.code, name: p.name };
   cart.partnerOrderNo = no.slice(0, 40);
@@ -180,6 +256,7 @@ function clearPartner() {
 }
 
 function addProduct(p0: CatalogItem, quantity = 1) {
+  if (cart.partner && p0.partnerSoldOut) return notify.error(`${p0.name} is sold out for delivery partners: kept for walk-in customers`);
   const p = forPartner(p0);
   if (p.modifierGroupIds?.length && optionGroups.value.length) {
     optProduct.value = p;
@@ -881,6 +958,7 @@ async function complete(payments: PayLine[], changeIn: ChangeMode = 'MIXED') {
 
     cart.lines.forEach((l) => catalog.deduct(l.productId, l.quantity));
     receipt.value = sale;
+    if (cart.partner && sale?.receiptNo) rememberPartnerOrder(cart.partner.id, cart.partnerOrderNo ?? '', sale.receiptNo);
     showDone(sale);
     if ((store.value as any)?.printAuto) {
       slipsPrintedFor.value = saleKey(sale);
@@ -907,6 +985,10 @@ async function saveOffline(body: any, payments: { method: string; amount: number
   if (body.redeemPoints) throw new Error('Points cannot be used while offline. Remove the points and try again.');
   if (body.couponCode) throw new Error('Coupons cannot be used while offline. Remove the coupon and try again.');
   if (body.onlineOrderId) throw new Error('Online orders need a connection.');
+  if (body.partnerId && body.partnerOrderNo) {
+    const dup = await localPartnerOrder(body.partnerId, body.partnerOrderNo);
+    if (dup) throw new Error(`${cart.partner?.code ?? 'Partner'} order ${body.partnerOrderNo} is already rung up (${dup}). Check the number in the partner's app.`);
+  }
   if (payments.some((p: any) => p.method === 'VOUCHER' || p.method === 'WALLET')) throw new Error('Vouchers and wallet cards need a connection.');
   const t = totals.value!;
   const paid = payments.reduce((s, p) => s + p.amount, 0);
@@ -1290,6 +1372,7 @@ async function doDiscard(approvalId: string) {
       offlineSeq: q.seq, total: Math.round(Number(q.receipt.total) * 100) / 100, reason: discardReason.value.trim(), approvalId,
     });
     await removeFromQueue(q.clientRef);
+    forgetPartnerOrder(q.receipt.receiptNo);
     reportNow();
     notify.success('Offline sale deleted', `${q.receipt.receiptNo} · recorded with the manager's approval`);
   } catch (e) { notify.error(e); }
@@ -1361,6 +1444,8 @@ onMounted(async () => {
   }
   loadOnline();
   onlineTimer = setInterval(loadOnline, 10_000);
+  loadRiders();
+  ridersTimer = setInterval(loadRiders, 20_000);
   // Every 5 minutes: what managers may change during the day (no refresh needed on the tills)
   syncTimer = setInterval(() => {
     if (!online.value) return;
@@ -1377,6 +1462,7 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   clearInterval(onlineTimer);
+  clearInterval(ridersTimer);
   display.close();
   clearInterval(displayWatch);
   clearTimeout(doneTimer);
@@ -1412,6 +1498,11 @@ async function logout() {
       <Button icon="pi pi-wallet" label="Top up" size="small" text :disabled="!online" v-tooltip.bottom="'Top up a wallet card'" @click="openTopup()" />
       <Button v-if="shift" icon="pi pi-arrow-right-arrow-left" label="Cash in/out" size="small" text :disabled="!online" v-tooltip.bottom="'Money put in or taken out of the drawer'" @click="openCash('PAY_OUT')" />
       <Button v-if="shift" icon="pi pi-file" label="X report" size="small" text :disabled="!online" v-tooltip.bottom="'Print the shift so far'" @click="openX" />
+      <Button v-if="riderOrders.length" :label="ridersWaiting ? `Riders waiting (${ridersWaiting})` : `Delivery orders (${riderOrders.length})`" icon="pi pi-car" size="small" :severity="ridersWaiting ? 'success' : 'secondary'" :outlined="!!ridersWaiting" :text="!ridersWaiting"
+        v-tooltip.bottom="'Delivery partner orders: ready ones are waiting for the rider'" data-test="riders" @click="loadRiders(); ridersDlg = true" />
+      <Button v-if="activePartners.length" icon="pi pi-ban" :label="partnerSoldOut.length ? `Delivery sold out (${partnerSoldOut.length})` : 'Delivery sold out'" size="small" text :disabled="!online"
+        v-tooltip.bottom="'Products not offered on delivery partner orders in this store (kept for walk-in customers)'" data-test="partner-soldout" @click="soldSearch = ''; soldDlg = true" />
+      <Button icon="pi pi-search" label="Find" size="small" text :disabled="!online" v-tooltip.bottom="'Find a sale by receipt number or delivery order number: reprint or refund'" data-test="find-sale" @click="openFind" />
       <Button v-if="!auth.isManager" icon="pi pi-receipt" label="Sales" size="small" text v-tooltip.bottom="'Your sales: reprint, refund or void (manager PIN)'" @click="router.push('/sales')" />
       <Button icon="pi pi-print" label="Printers" size="small" text v-tooltip.bottom="'Receipt and kitchen printers of this till'" @click="openPrinters" />
       <Button :icon="displayConnected ? 'pi pi-desktop' : 'pi pi-external-link'" :label="displayConnected ? 'Display on' : 'Customer display'" size="small" :severity="displayConnected ? 'success' : 'secondary'" text
@@ -1446,11 +1537,12 @@ async function logout() {
           <button v-for="c in subCats" :key="c.id" class="chip" :class="{ on: subCategory === c.id }" @click="subCategory = subCategory === c.id ? null : c.id">{{ localName(c) }}</button>
         </div>
         <div class="tiles" @scroll.passive="kbOpen = false" @touchmove.passive="kbOpen = false">
-          <button v-for="p in results" :key="p.id" class="tile" :class="{ out: p.trackStock && Number(p.stock) <= 0 }" :style="{ '--cat': catColor(p.categoryId) }" @click="addProduct(p); focusSearch()">
+          <button v-for="p in results" :key="p.id" class="tile" :class="{ out: p.trackStock && Number(p.stock) <= 0, pout: cart.partner && p.partnerSoldOut }" :data-test="cart.partner && p.partnerSoldOut ? 'tile-partner-out' : undefined" :style="{ '--cat': catColor(p.categoryId) }" @click="addProduct(p); focusSearch()">
             <img v-if="p.imageUrl && !badImg.has(p.imageUrl)" :src="p.imageUrl" alt="" class="tile-img" loading="lazy" @error="badImg.add(p.imageUrl!)" />
             <span v-else class="tile-ini" aria-hidden="true" :data-ini="initials(localName(p as any))" />
             <span class="name">{{ localName(p as any) }}<i v-if="p.modifierGroupIds?.length" class="pi pi-sliders-h opt-mark" v-tooltip="'Has options'" /></span>
-            <span class="price">{{ m(cart.partner ? forPartner(p).price : p.price) }}</span>
+            <span v-if="cart.partner && p.partnerSoldOut" class="price">Not for delivery</span>
+            <span v-else class="price">{{ m(cart.partner ? forPartner(p).price : p.price) }}</span>
             <span class="meta">
               <span class="mono">{{ p.sku }}</span>
               <span v-if="p.trackStock" class="stock" :class="{ neg: Number(p.stock) <= 0, low: Number(p.stock) > 0 && Number(p.stock) <= 5 }">{{ qty(p.stock) }} {{ p.unit }}</span>
@@ -1770,6 +1862,60 @@ async function logout() {
     </Dialog>
 
     <!-- Held sales -->
+    <Dialog v-model:visible="soldDlg" header="Sold out for delivery partners" modal :style="{ width: '520px' }" :breakpoints="{ '560px': '96vw' }" @hide="focusSearch">
+      <p class="small muted" style="margin-top: 0">These products are not offered on Grab / foodpanda… orders in this store. Walk-in customers can still buy them.
+        Remember to also switch them off in the partner's app.</p>
+      <div v-if="partnerSoldOut.length" class="sold-list" data-test="soldout-list">
+        <div v-for="p in partnerSoldOut" :key="p.id" class="sold-row">
+          <span><b>{{ localName(p as any) }}</b> <span class="mono small muted">{{ p.sku }}</span></span>
+          <Button label="Back on" icon="pi pi-replay" size="small" outlined :loading="soldBusy === p.id" data-test="soldout-off" @click="setPartnerSoldOut(p, false)" />
+        </div>
+      </div>
+      <div v-else class="small muted">Nothing sold out for delivery partners.</div>
+      <label for="sold-search" class="small muted mt" style="display: block">Add a product</label>
+      <InputText id="sold-search" v-model="soldSearch" autocomplete="off" placeholder="Name or SKU" class="w-full" data-test="soldout-search" />
+      <div v-if="soldMatches.length" class="sold-list mt">
+        <div v-for="p in soldMatches" :key="p.id" class="sold-row">
+          <span>{{ localName(p as any) }} <span class="mono small muted">{{ p.sku }}</span></span>
+          <Button label="Sold out" icon="pi pi-ban" size="small" severity="danger" outlined :loading="soldBusy === p.id" data-test="soldout-on" @click="setPartnerSoldOut(p, true)" />
+        </div>
+      </div>
+    </Dialog>
+
+    <Dialog v-model:visible="ridersDlg" header="Riders" modal :style="{ width: '520px' }" :breakpoints="{ '560px': '96vw' }" @hide="focusSearch">
+      <div v-if="!riderOrders.length" class="small muted">No delivery partner orders waiting.</div>
+      <div v-else class="sold-list" data-test="riders-list">
+        <div v-for="o in riderOrders" :key="o.id" class="sold-row">
+          <span>
+            <b>{{ o.partner.code }} #{{ o.partnerOrderNo }}</b> <span class="small muted">{{ o.receiptNo }}</span>
+            <div class="small" :class="o.kitchenStatus === 'READY' ? 'rider-ready' : 'muted'">
+              {{ o.kitchenStatus === 'READY' ? `Ready: waiting for the rider · ${riderWait(o)} min` : o.kitchenStatus === 'PREPARING' ? 'Being made' : 'New: not started' }}
+            </div>
+          </span>
+          <Button v-if="o.kitchenStatus === 'READY'" label="Picked up" icon="pi pi-check" size="small" data-test="rider-picked" @click="riderPickedUp(o)" />
+        </div>
+      </div>
+    </Dialog>
+
+    <Dialog v-model:visible="findDlg" header="Find a sale" modal :style="{ width: '520px' }" :breakpoints="{ '560px': '96vw' }" @hide="focusSearch">
+      <form class="find-form" data-test="find-dlg" @submit.prevent="doFind">
+        <label for="find-text" class="small muted">Receipt number, or the order number from the partner's app (Grab, foodpanda…)</label>
+        <div class="row">
+          <InputText id="find-text" v-model="findText" maxlength="60" autocomplete="off" autofocus placeholder="e.g. PP01-00000123 or GF-1234" class="grow" data-test="find-text" />
+          <Button type="submit" icon="pi pi-search" label="Find" :loading="finding" data-test="find-go" />
+        </div>
+      </form>
+      <div v-if="findRows && !findRows.length" class="small muted mt" data-test="find-none">No sale in this store with that number.</div>
+      <div v-else-if="findRows" class="find-list mt">
+        <button v-for="s in findRows" :key="s.id" type="button" class="find-row" data-test="find-row" @click="openFound(s)">
+          <span><b class="mono">{{ s.receiptNo }}</b><span v-if="s.partner" class="small"> · {{ s.partner.code }} #{{ s.partnerOrderNo }}</span>
+            <Tag v-if="s.status !== 'COMPLETED'" :value="s.status" severity="secondary" class="ml" /></span>
+          <span class="small muted">{{ new Date(s.createdAt).toLocaleString() }}</span>
+          <b>{{ m(s.amountDue ?? s.total) }}</b>
+        </button>
+      </div>
+    </Dialog>
+
     <Dialog v-model:visible="partnerDlg" header="Delivery partner order" modal :style="{ width: '480px' }" :breakpoints="{ '520px': '96vw' }" @hide="focusSearch">
       <form class="partner-form" data-test="partner-dlg" @submit.prevent="confirmPartner">
         <span class="small muted">Partner</span>
@@ -1783,7 +1929,7 @@ async function logout() {
         <span class="small muted">The cart is priced with the partner's prices. Payment: paid by the partner.</span>
         <div class="row table-actions">
           <Button v-if="cart.partner" label="Walk-in sale" severity="secondary" outlined @click="clearPartner(); partnerDlg = false" />
-          <Button type="submit" :label="partnerPick && partnerNo.trim() ? `OK · ${activePartners.find((x) => x.id === partnerPick)?.code} #${partnerNo.trim()}` : 'OK'" icon="pi pi-check" class="table-ok" data-test="partner-ok" />
+          <Button type="submit" :label="partnerPick && partnerNo.trim() ? `OK · ${activePartners.find((x) => x.id === partnerPick)?.code} #${partnerNo.trim()}` : 'OK'" icon="pi pi-check" class="table-ok" :loading="checkingPartnerNo" data-test="partner-ok" />
         </div>
       </form>
     </Dialog>
@@ -2333,4 +2479,16 @@ kbd { font: inherit; font-size: 11px; font-weight: 700; border: 1px solid var(--
 /* the print frame (utils/print.ts) shows the hidden receipt copy */
 #print-receipt { width: 72mm; }
 body > #print-receipt { display: block !important; }
+.find-form .row { display: flex; gap: 8px; margin-top: 6px; }
+.find-form .grow { flex: 1; min-width: 0; }
+.find-list { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
+.find-row { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; text-align: left; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--p-content-border-color); background: var(--p-content-background); color: inherit; font: inherit; cursor: pointer; }
+.find-row:hover, .find-row:focus-visible { border-color: var(--p-primary-color); }
+.find-row .ml { margin-left: 6px; }
+@media (max-width: 520px) { .find-row { grid-template-columns: 1fr auto; } .find-row > .muted { grid-column: 1 / -1; } }
+.tile.pout { opacity: .45; filter: grayscale(.8); }
+.sold-list { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow: auto; }
+.sold-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--p-content-border-color); }
+.rider-ready { color: var(--p-green-600); font-weight: 600; }
 </style>
