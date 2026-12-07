@@ -28,9 +28,9 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   ok(!!startGroup, `PP02 starts in "${startGroup?.name}"`);
 
   // 1. a new group
-  const name = 'Delivery partner ' + String(Date.now()).slice(-4);
+  const name = 'Test group ' + String(Date.now()).slice(-4);
   await p.goto(W + '/store-groups'); await p.waitForTimeout(800);
-  await p.locator('[data-test=group-new]').click(); await p.fill('#g-name', name); await p.fill('#g-note', 'Grab and foodpanda');
+  await p.locator('[data-test=group-new]').click(); await p.fill('#g-code', 'T' + String(Date.now()).slice(-5)); await p.fill('#g-name', name); await p.fill('#g-note', 'Test stores');
   await p.locator('[data-test=group-save]').click(); await p.waitForTimeout(700);
   const card = p.locator('[data-test=group-card]', { hasText: name });
   ok(await card.count() === 1, `group "${name}" created`);
@@ -42,7 +42,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   const rows = p.locator('[data-test=group-price-row]');
   ok(await rows.count() >= 3, `product screen lists the store groups (${await rows.count()})`);
   const row = rows.filter({ hasText: name });
-  await row.locator('input').fill('0.95'); await row.locator('input').press('Tab');
+  await row.locator('input').first().fill('0.95'); await row.locator('input').first().press('Tab');
   await shot('sg-3-product-group-prices');
   await p.getByRole('button', { name: 'Save', exact: true }).click(); await p.waitForTimeout(1200);
   ok(await price(pp02) === pp02Start, 'PP02 not in the group yet: price unchanged');

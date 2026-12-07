@@ -1,7 +1,7 @@
 <!-- Copyright (c) 2026 Chea Phearom. All rights reserved. Proprietary and confidential: see the LICENSE file. -->
 <script setup lang="ts">
 /**
- * Store groups: prices are set per group (e.g. Delivery partner, Roastery store), never per store.
+ * Store groups: prices are set per group (e.g. City stores, Tourist area, Roastery store), never per store. Delivery partner prices: see Delivery partners.
  * Each store is in one group; a product without a group price sells at its normal price.
  */
 import { computed, onMounted, reactive, ref } from 'vue';
@@ -11,7 +11,7 @@ import RadioButton from 'primevue/radiobutton';
 import { nameColor } from '@/utils/colors';
 
 type GStore = { id: string; code: string; name: string; isActive: boolean; groupId: string | null; oldStorePrices: number };
-type Group = { id: string; name: string; note: string | null; priceCount: number; stores: GStore[] };
+type Group = { id: string; code: string; name: string; note: string | null; priceCount: number; stores: GStore[] };
 type Diff = { productId: string; sku: string; name: string; store: string; group: string; keep: 'GROUP' | 'STORE' };
 
 const notify = useNotify();
@@ -33,17 +33,19 @@ async function load() {
 
 // ── New / rename a group
 const dlg = ref(false);
-const form = reactive({ id: '', name: '', note: '' });
+const form = reactive({ id: '', code: '', name: '', note: '' });
 const saving = ref(false);
 function openGroup(g?: Group) {
-  Object.assign(form, { id: g?.id ?? '', name: g?.name ?? '', note: g?.note ?? '' });
+  Object.assign(form, { id: g?.id ?? '', code: g?.code ?? '', name: g?.name ?? '', note: g?.note ?? '' });
   dlg.value = true;
 }
 async function saveGroup() {
+  const code = form.code.trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9_-]{0,19}$/.test(code)) return notify.error('Type a short code: letters or digits, e.g. CITY');
   if (form.name.trim().length < 2) return notify.error('Type the group name');
   saving.value = true;
   try {
-    const body = { name: form.name.trim(), note: form.note.trim() || null };
+    const body = { code, name: form.name.trim(), note: form.note.trim() || null };
     if (form.id) await api.patch(`/store-groups/${form.id}`, body);
     else await api.post('/store-groups', body);
     notify.success(form.id ? 'Group saved' : 'Group created', body.name);
@@ -127,7 +129,7 @@ onMounted(load);
 
     <div v-if="!groups.length && !loading" class="card empty">
       <i class="pi pi-sitemap" />
-      <div><b>No store groups yet.</b> Create one (e.g. "Delivery partner", "Roastery store"), then add its stores.</div>
+      <div><b>No store groups yet.</b> Create one (e.g. "City stores", "Roastery store"), then add its stores.</div>
     </div>
 
     <div class="groups">
@@ -135,10 +137,10 @@ onMounted(load);
         <div class="g-head">
           <span class="g-ico" :style="{ '--c': nameColor(g.name) }"><i class="pi pi-sitemap" /></span>
           <div class="g-title">
-            <b class="g-name">{{ g.name }}</b>
+            <b class="g-name">{{ g.name }}</b> <span class="g-code" data-test="group-code">{{ g.code }}</span>
             <div class="small muted">{{ g.stores.length }} store(s) · {{ g.priceCount }} group price(s)<template v-if="g.note"> · {{ g.note }}</template></div>
           </div>
-          <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Rename" v-tooltip.top="'Rename'" @click="openGroup(g)" />
+          <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Edit" v-tooltip.top="'Code, name, note'" data-test="group-edit" @click="openGroup(g)" />
           <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Delete group" v-tooltip.top="'Delete group'" data-test="group-del" @click="removeGroup(g)" />
         </div>
         <div class="chips">
@@ -169,10 +171,12 @@ onMounted(load);
       </div>
     </div>
 
-    <Dialog v-model:visible="dlg" :header="form.id ? 'Rename group' : 'New store group'" modal :style="{ width: '460px' }" :breakpoints="{ '520px': '95vw' }">
+    <Dialog v-model:visible="dlg" :header="form.id ? 'Edit group' : 'New store group'" modal :style="{ width: '460px' }" :breakpoints="{ '520px': '95vw' }">
       <form class="form" @submit.prevent="saveGroup">
-        <div class="field"><label for="g-name">Name *</label><InputText id="g-name" v-model="form.name" maxlength="80" placeholder="e.g. Delivery partner" autofocus /></div>
-        <div class="field"><label for="g-note">Note</label><InputText id="g-note" v-model="form.note" maxlength="200" placeholder="e.g. Grab and foodpanda shops" /></div>
+        <div class="field"><label for="g-code">Code *</label><InputText id="g-code" v-model="form.code" maxlength="20" placeholder="e.g. CITY" class="code-in" autofocus @input="form.code = form.code.toUpperCase()" />
+          <small class="muted">Short code for the group, shown on reports and price lists.</small></div>
+        <div class="field"><label for="g-name">Name *</label><InputText id="g-name" v-model="form.name" maxlength="80" placeholder="e.g. City stores" /></div>
+        <div class="field"><label for="g-note">Note</label><InputText id="g-note" v-model="form.note" maxlength="200" placeholder="e.g. Phnom Penh shops" /></div>
         <div class="row" style="justify-content: flex-end">
           <Button label="Cancel" text severity="secondary" @click="dlg = false" />
           <Button type="submit" label="Save" icon="pi pi-check" :loading="saving" data-test="group-save" />
@@ -224,6 +228,8 @@ onMounted(load);
 .g-ico.none { --c: var(--muted, #888); }
 .g-title { flex: 1; min-width: 0; }
 .g-name { font-size: 17px; }
+.g-code { font: 600 12px/1 ui-monospace, monospace; padding: 3px 6px; border-radius: 6px; background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); color: var(--p-primary-color); vertical-align: 2px; }
+.code-in { text-transform: uppercase; font-family: ui-monospace, monospace; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 14px; }
 .chip.off { opacity: .55; }

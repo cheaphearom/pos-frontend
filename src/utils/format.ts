@@ -52,7 +52,7 @@ export const daysAgo = (n: number) => {
   return d;
 };
 
-const ACRONYMS: Record<string, string> = { KHQR: 'KHQR', E_WALLET: 'Other e-wallet', WALLET: 'Wallet card', TOPUP: 'Top-up', TRANSFER_IN: 'Moved in', TRANSFER_OUT: 'Moved out' };
+const ACRONYMS: Record<string, string> = { KHQR: 'KHQR', E_WALLET: 'Other e-wallet', DELIVERY_PARTNER: 'Paid by partner', WALLET: 'Wallet card', TOPUP: 'Top-up', TRANSFER_IN: 'Moved in', TRANSFER_OUT: 'Moved out' };
 export const humanize = (s: string) =>
   ACRONYMS[s] ?? s.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 

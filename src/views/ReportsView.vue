@@ -27,7 +27,7 @@ async function load() {
     const p = params.value;
     const prev = prevRange.value;
     const pp = prev ? { ...p, from: prev.from, to: prev.to } : null;
-    const [summary, profit, top, payments, cashiers, loyalty, stock, promotions, wallet, cv, ingredients, production, hours, categories, prevSummary, prevProfit, options, orderTypes, control, slow] = await Promise.all([
+    const [summary, profit, top, payments, cashiers, loyalty, stock, promotions, wallet, cv, ingredients, production, hours, categories, prevSummary, prevProfit, options, orderTypes, control, slow, partners] = await Promise.all([
       api.get('/reports/sales-summary', { ...p, groupBy: f.groupBy }),
       api.get('/reports/profit', { ...p, groupBy: f.groupBy }),
       api.get('/reports/top-products', { ...p, limit: 20 }),
@@ -48,8 +48,9 @@ async function load() {
       api.get('/reports/order-types', p),
       api.get('/reports/control', p),
       api.get('/reports/slow-movers', { ...p, limit: 30 }),
+      api.get('/reports/partners', p).catch(() => ({ totals: [], data: [] })),
     ]);
-    Object.assign(r, { summary, profit, top, payments, cashiers, loyalty, stock, promotions, wallet, cv, ingredients, production, hours, categories, prevSummary, prevProfit, options, orderTypes, control, slow });
+    Object.assign(r, { summary, profit, top, payments, cashiers, loyalty, stock, promotions, wallet, cv, ingredients, production, hours, categories, prevSummary, prevProfit, options, orderTypes, control, slow, partners });
   } catch (e) {
     notify.error(e);
   } finally {
@@ -135,6 +136,12 @@ const sizeCols = computed(() => {
   return cols;
 });
 const otherGroups = computed(() => (r.options?.data ?? []).filter((g: any) => g !== sizeGroup.value));
+function exportPartners() {
+  downloadCsv(`delivery-partners-${f.from}-${f.to}.csv`, [
+    { key: 'partner', label: 'Partner' }, { key: 'name', label: 'Name' }, { key: 'store', label: 'Store' }, { key: 'orders', label: 'Orders' },
+    { key: 'net', label: 'Net sales' }, { key: 'refunded', label: 'Refunded' }, { key: 'owed', label: 'Partner owes' },
+  ], r.partners?.data ?? []);
+}
 function exportOptions() {
   downloadCsv(`options-${f.from}-${f.to}.csv`, [
     { key: 'group', label: 'Group' }, { key: 'option', label: 'Option' }, { key: 'quantity', label: 'Items' }, { key: 'sharePercent', label: 'Share of group %' }, { key: 'extra', label: 'Extra charged' },
@@ -288,6 +295,26 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
           <p class="small muted" style="margin: 6px 0 0">Each product counts in its category as it is now.</p>
         </template>
         <span v-else class="muted">No sales in this period</span>
+      </div>
+
+      <div v-if="r.partners?.totals?.length" class="card mt" data-test="partners-report">
+        <div class="row" style="justify-content: space-between"><h3>Delivery partners</h3><Button label="CSV" icon="pi pi-download" size="small" text @click="exportPartners" /></div>
+        <p class="muted small" style="margin: 0 0 8px">Orders entered at the POS for each partner. "Partner owes" = paid by partner, after refunds: check it against the partner's settlement.</p>
+        <div class="partner-tiles">
+          <div v-for="t in r.partners.totals" :key="t.partner" class="ptile">
+            <div><span class="pcode">{{ t.partner }}</span> {{ t.name }}</div>
+            <b class="num">{{ m(t.owed) }}</b>
+            <div class="small muted">{{ t.orders }} order(s) · net {{ m(t.net) }}<span v-if="t.refunded"> · refunded {{ m(t.refunded) }}</span></div>
+          </div>
+        </div>
+        <DataTable :value="r.partners.data" size="small" class="mt">
+          <Column header="Partner"><template #body="{ data }"><span class="pcode">{{ data.partner }}</span> {{ data.name }}</template></Column>
+          <Column field="store" header="Store" />
+          <Column field="orders" header="Orders" class="right" />
+          <Column header="Net sales" class="right"><template #body="{ data }">{{ m(data.net) }}</template></Column>
+          <Column header="Refunded" class="right"><template #body="{ data }">{{ data.refunded ? m(data.refunded) : '—' }}</template></Column>
+          <Column header="Partner owes" class="right"><template #body="{ data }"><b>{{ m(data.owed) }}</b></template></Column>
+        </DataTable>
       </div>
 
       <div class="grid grid-2 mt">
@@ -601,4 +628,8 @@ DAILY_SUMMARY_AT=22:00</pre>
 .tg { white-space: pre-wrap; background: var(--bg); border-radius: 10px; padding: 12px 14px; font: 13px/1.5 system-ui, sans-serif; margin: 0; max-height: 50vh; overflow: auto; }
 .setup { background: var(--bg); border-radius: 10px; padding: 10px 12px; }
 .setup pre { margin: 6px 0; font-size: 12px; }
+.partner-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.ptile { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; }
+.ptile b { font-size: 20px; }
+.pcode { font: 700 12px/1 ui-monospace, monospace; padding: 3px 6px; border-radius: 6px; background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); color: var(--p-primary-color); }
 </style>

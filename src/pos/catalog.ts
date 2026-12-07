@@ -23,9 +23,14 @@ export interface CatalogItem {
   modifierGroupIds?: string[];
   /** This store's own options and prices for the product (sizes, BROWN options) */
   optionPrices?: OwnOption[];
+  /** Delivery partner prices in this store's group: price null = the walk-in price; own size / option rows */
+  partnerPrices?: { partnerId: string; price: string | null; optionPrices: OwnOption[] }[];
 }
 
-interface Saved { serverTime: string; products: CatalogItem[] }
+/** A delivery partner (Grab, foodpanda...) the cashier can take orders for */
+export interface Partner { id: string; code: string; name: string; isActive: boolean }
+
+interface Saved { serverTime: string; products: CatalogItem[]; partners?: Partner[] }
 
 /**
  * The store's whole product list kept in memory and in IndexedDB.
@@ -36,6 +41,7 @@ export function useCatalog(storeId: string) {
   const items = shallowRef<CatalogItem[]>([]);
   const byCode = new Map<string, CatalogItem>();
   const lastSync = ref<string | null>(null);
+  const partners = shallowRef<Partner[]>([]);
   const syncing = ref(false);
 
   function index(list: CatalogItem[]) {
@@ -51,6 +57,7 @@ export function useCatalog(storeId: string) {
     const saved = await idb.get<Saved>(key).catch(() => undefined);
     if (saved) {
       index(saved.products);
+      partners.value = saved.partners ?? [];
       lastSync.value = saved.serverTime;
     }
     return !!saved;
@@ -60,7 +67,7 @@ export function useCatalog(storeId: string) {
     if (syncing.value) return;
     syncing.value = true;
     try {
-      const res = await api.get<{ serverTime: string; full: boolean; products: CatalogItem[] }>('/products/catalog', {
+      const res = await api.get<{ serverTime: string; full: boolean; products: CatalogItem[]; partners?: Partner[] }>('/products/catalog', {
         storeId,
         since: lastSync.value ?? undefined,
       });
@@ -75,8 +82,9 @@ export function useCatalog(storeId: string) {
         list = [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
       }
       index(list);
+      if (res.partners) partners.value = res.partners;
       lastSync.value = res.serverTime;
-      await idb.set(key, { serverTime: res.serverTime, products: list }).catch(() => undefined);
+      await idb.set(key, { serverTime: res.serverTime, products: list, partners: partners.value }).catch(() => undefined);
     } finally {
       syncing.value = false;
     }
@@ -105,5 +113,5 @@ export function useCatalog(storeId: string) {
     if (p && p.trackStock) p.stock = String(Number(p.stock) - qty);
   }
 
-  return { items, lastSync, syncing, loadLocal, sync, findCode, search, deduct };
+  return { items, partners, lastSync, syncing, loadLocal, sync, findCode, search, deduct };
 }

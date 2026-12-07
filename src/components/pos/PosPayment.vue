@@ -14,7 +14,9 @@ import KeyboardToggle from '@/components/KeyboardToggle.vue';
 import { useTouchKeyboard } from '@/composables/useTouchKeyboard';
 
 export interface WalletCardInfo { cardNumber: string; balance: string | number; hasPin: boolean; status: string; customer?: { name: string } | null }
-const props = defineProps<{ amountDue: number; currency: string; busy: boolean; storeId: string; khqrEnabled: boolean; walletCard?: WalletCardInfo | null; voucher?: { code: string; balance: string } | null; khrRate?: number | null; parts?: number | null }>();
+const props = defineProps<{ amountDue: number; currency: string; busy: boolean; storeId: string; khqrEnabled: boolean; walletCard?: WalletCardInfo | null; voucher?: { code: string; balance: string } | null; khrRate?: number | null; parts?: number | null;
+  /** Delivery partner order (Grab, foodpanda...): "Paid by partner" comes first and is chosen to start with */
+  partner?: { code: string; name: string } | null }>();
 const notify = useNotify();
 export interface PayLine { method: string; amount: number; reference?: string; pin?: string; currency?: 'KHR'; tendered?: number; rate?: number }
 const emit = defineEmits<{ pay: [PayLine[], ChangeMode]; progress: [PaymentProgress | null] }>();
@@ -30,8 +32,11 @@ const ALL_METHODS = [
   { v: 'BANK_TRANSFER', icon: 'pi pi-building-columns' },
   { v: 'E_WALLET', icon: 'pi pi-mobile' },
 ];
-/** Riel cash only when the store has a rate */
-const METHODS = computed(() => ALL_METHODS.filter((x) => x.v !== 'CASH_KHR' || props.khrRate).map((x) => ({ ...x, l: x.l ?? humanize(x.v) })).map((x) => (x.v === 'CASH' && !props.khrRate ? { ...x, l: 'Cash' } : x)));
+/** Riel cash only when the store has a rate; partner orders: "Paid by GRAB" first */
+const METHODS = computed(() => [
+  ...(props.partner ? [{ v: 'DELIVERY_PARTNER', icon: 'pi pi-car', l: `Paid by ${props.partner.code}` }] : []),
+  ...ALL_METHODS.filter((x) => x.v !== 'CASH_KHR' || props.khrRate).map((x) => ({ ...x, l: x.l ?? humanize(x.v) })).map((x) => (x.v === 'CASH' && !props.khrRate ? { ...x, l: 'Cash' } : x)),
+]);
 const isCash = computed(() => method.value === 'CASH' || method.value === 'CASH_KHR');
 const method = ref('CASH');
 const amount = ref<number | null>(0);
@@ -213,7 +218,7 @@ watch(visible, (v) => {
   wCode.value = '';
   wPin.value = '';
   payments.value = [];
-  method.value = 'CASH';
+  method.value = props.partner ? 'DELIVERY_PARTNER' : 'CASH';
   reference.value = '';
   amount.value = target.value;
   focus();
@@ -268,6 +273,7 @@ function payLabel(p: PayLine) {
   if (p.method === 'VOUCHER') return `Gift voucher${p.reference ? ' ' + p.reference : ''}`;
   if (p.method === 'WALLET') return 'Wallet card';
   if (p.method === 'CASH') return props.khrRate ? 'Cash $' : 'Cash';
+  if (p.method === 'DELIVERY_PARTNER') return `Paid by ${props.partner?.code ?? 'partner'}`;
   return humanize(p.method);
 }
 // Tell the POS (and so the customer display) what is happening in this dialog.
@@ -378,7 +384,11 @@ watch(
         </template>
       </div>
 
-      <template v-if="!done && !useKhqr && method !== 'WALLET' && method !== 'VOUCHER'">
+      <div v-if="!done && method === 'DELIVERY_PARTNER'" class="partner-pay" data-test="partner-pay">
+        <div><i class="pi pi-car" /> <b>{{ partner?.name }}</b> pays this order and settles later. No money goes in the drawer.</div>
+        <Button :label="`Paid by ${partner?.code} · ${money(remaining, currency)}`" icon="pi pi-check" size="large" data-test="partner-paid" @click="add(remaining)" />
+      </div>
+      <template v-if="!done && !useKhqr && method !== 'WALLET' && method !== 'VOUCHER' && method !== 'DELIVERY_PARTNER'">
         <div class="row" style="gap: 10px; align-items: flex-end">
           <div class="field" style="flex: 1">
             <label class="amount-label">{{ method === 'CASH_KHR' ? 'Riel received' : method === 'CASH' && rate ? 'Dollars received' : `${humanize(method)} amount` }}
@@ -465,4 +475,6 @@ watch(
 .khqr-card img { display: block; margin: 14px auto 4px; }
 .khqr-amount { color: #111; font-size: 22px; font-weight: 800; padding: 4px 0 14px; }
 .parts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--p-primary-color) 10%, var(--surface)); }
+.partner-pay { display: grid; gap: 12px; padding: 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--p-primary-color) 35%, var(--border)); background: color-mix(in srgb, var(--p-primary-color) 7%, transparent); }
+.partner-pay .p-button { justify-content: center; font-size: 18px; }
 </style>

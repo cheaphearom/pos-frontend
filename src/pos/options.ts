@@ -28,3 +28,10 @@ export function groupsForProduct(all: OptionGroup[], groupIds: string[] | undefi
     })
     .filter((g) => g.options.length > 0);
 }
+
+/** The product's own option rows for a delivery partner order: the partner's rows replace those option groups. */
+export function partnerOptions(own: OwnOption[] | undefined, partner: OwnOption[] | undefined): OwnOption[] | undefined {
+  if (!partner?.length) return own;
+  const replaced = new Set(partner.map((r) => r.groupId));
+  return [...(own ?? []).filter((r) => !replaced.has(r.groupId)), ...partner];
+}
