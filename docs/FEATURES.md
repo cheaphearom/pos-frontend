@@ -82,6 +82,13 @@ No promotions, coupons or member points on partner orders (the partner sets the 
 a member, coupon or points already on the cart, and **Add member** / **F4** are not offered. The server applies the
 same rule. Manual discounts follow the usual cashier limits.
 
+**Settling with the partner (head office).** Each partner has a **commission %**: the share of what it pays for an
+order (total incl. tax, after refunds) that it keeps. Each order keeps the % it was made with. The partner pays head
+office for all stores together, so the **Delivery partners** page shows one **balance due** per partner (owes −
+commission − payouts) and a total for all partners. **Payouts** records money received (amount, date, bank or
+settlement reference, note) and lists past payouts. The Reports card shows the commission and net due per store, to
+check against the partner's statement.
+
 ## Café mode (coffee shops)
 
 Turn on **Café mode** for a store (Stores page). Then:
@@ -299,7 +306,7 @@ chooses which store you are working in.
 | Users | Staff accounts, roles and store assignment | managers (cashiers only) / super admin |
 | Stores | Branches, tax rate, currency | super admin |
 | Store groups | Stores that share one price list (code, name, member stores) | super admin, admins with the pricing permission |
-| Delivery partners | Grab, foodpanda… (code, name, on/off, order) | super admin, admins with the pricing permission |
+| Delivery partners | Grab, foodpanda… (code, name, on/off, order, commission %), balance due per partner, payouts | super admin, admins with the pricing permission |
 | Integrations | API keys and webhooks with delivery log, test and retry | super admin |
 
 ### Prices

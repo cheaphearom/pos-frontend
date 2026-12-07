@@ -3,7 +3,8 @@
 // Browser test: delivery partners.
 //  - admin: partners page, store group codes, partner prices on the product screen, bulk by partner
 //  - POS: Delivery → partner → order number → partner prices (no promotions, no member) → "Paid by GRAB" → receipt with the order number
-//  - admin: sales list by partner, partners report
+//  - admin: sales list by partner, partners report (commission, net due)
+//  - admin: settlement: commission % on the partner, balance per partner, record and delete a payout
 // Needs: seed data (GRAB, FOODPANDA, NHAM24; PP01 in a group; cashier1), API on :3000, vite preview on :4173, Playwright.
 const { chromium } = require('playwright');
 const OUT = process.env.SHOTS_DIR ? process.env.SHOTS_DIR + '/' : null;
@@ -139,10 +140,47 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await adm.goto(W + '/reports'); await adm.waitForTimeout(2500);
   const rep = adm.locator('[data-test=partners-report]');
   ok(await rep.count() === 1 && (await rep.innerText()).includes('GRAB'), 'Reports: Delivery partners card with GRAB');
+  ok(await rep.count() === 1 && (await rep.innerText()).includes('Net due') && (await rep.innerText()).includes('Commission'), 'partners report has Commission and Net due');
   if (await rep.count()) { await rep.scrollIntoViewIfNeeded(); await shot(adm, 'dp-10-report'); }
+
+  // settlement: GRAB's commission, its balance, a payout recorded and deleted
+  const balOf = async () => (await call('GET', '/delivery-partners/balances')).find((b) => b.partnerId === grab.id);
+  const b0 = await balOf();
+  await adm.goto(W + '/delivery-partners'); await adm.waitForTimeout(900);
+  ok(await adm.locator('[data-test=partners-due]').count() === 1, 'partners page: total still owed by the partners');
+  const gcard = adm.locator('[data-test=partner-card]', { hasText: 'GRAB' }).first();
+  ok((await gcard.locator('[data-test=partner-balance]').innerText()).includes('Balance due'), 'GRAB card shows its balance due');
+  await gcard.locator('[data-test=partner-edit]').click(); await adm.waitForTimeout(400);
+  const comm = adm.locator('#p-comm');
+  await comm.click(); await comm.press('Control+a'); await comm.pressSequentially('20'); await comm.press('Tab');
+  await shot(adm, 'dp-11-commission');
+  await adm.locator('[data-test=partner-save]').click(); await adm.waitForTimeout(1200);
+  ok((await gcard.innerText()).includes('commission 20%') && (await balOf()).commissionPercent === 20, 'commission set to 20% from the edit window');
+  // orders made before commissions existed (no % saved on them) follow the partner's current %
+  const bc = await balOf();
+  ok(Math.abs(bc.netDue - (bc.owed - bc.commission)) < 0.011 && Math.abs(bc.balance - (bc.netDue - bc.paid)) < 0.011, `GRAB balance: owes ${bc.owed} − commission ${bc.commission} − paid ${bc.paid} = ${bc.balance}`);
+  await gcard.locator('[data-test=partner-payouts]').click(); await adm.waitForTimeout(800);
+  ok(await adm.locator('[data-test=payout-summary]').count() === 1, 'payouts window shows owes / commission / paid / balance');
+  const ref = 'E2E-' + Date.now().toString().slice(-6);
+  const amt = adm.locator('#po-amount');
+  await amt.click(); await amt.press('Control+a'); await amt.pressSequentially('1'); await amt.press('Tab');
+  await adm.locator('[data-test=payout-ref]').fill(ref);
+  await adm.locator('[data-test=payout-save]').click(); await adm.waitForTimeout(1200);
+  const b1 = await balOf();
+  ok((await adm.locator('[data-test=payout-list]').innerText()).includes(ref) && Math.abs(b1.paid - bc.paid - 1) < 0.001 && Math.abs(b1.balance - (bc.balance - 1)) < 0.001,
+    `payout of $1.00 recorded (ref ${ref}): balance ${bc.balance} → ${b1.balance}`);
+  await shot(adm, 'dp-12-payouts');
+  await adm.locator('[data-test=payout-list] tr', { hasText: ref }).locator('[data-test=payout-delete]').click(); await adm.waitForTimeout(1200);
+  ok(!(await adm.locator('.p-dialog').innerText()).includes(ref) && (await balOf()).paid === b0.paid, 'payout deleted: balance back');
+  await adm.keyboard.press('Escape');
+  const mob = await newPage(390, 844); await login(mob, 'admin@pos.local');
+  await mob.goto(W + '/delivery-partners'); await mob.waitForTimeout(900);
+  ok(await mob.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'partners page fits a phone (no sideways scroll)');
+  await shot(mob, 'dp-13-phone');
 
   // clean up: the promotion, void the test sale, NHAM24 back to the walk-in price
   await call('DELETE', `/promotions/${promo.id}`);
+  await call('PATCH', `/delivery-partners/${grab.id}`, { commissionPercent: b0.commissionPercent });
   if (sale) await call('POST', `/sales/${sale.id}/void`, { reason: 'partner e2e test' });
   await call('PUT', `/delivery-partners/products/${water.id}`, { rows: [{ partnerId: nham.id, groupId: group.id, price: null }] });
 

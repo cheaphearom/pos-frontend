@@ -140,6 +140,7 @@ function exportPartners() {
   downloadCsv(`delivery-partners-${f.from}-${f.to}.csv`, [
     { key: 'partner', label: 'Partner' }, { key: 'name', label: 'Name' }, { key: 'store', label: 'Store' }, { key: 'orders', label: 'Orders' },
     { key: 'net', label: 'Net sales' }, { key: 'refunded', label: 'Refunded' }, { key: 'owed', label: 'Partner owes' },
+    { key: 'commission', label: 'Commission' }, { key: 'netDue', label: 'Net due' },
   ], r.partners?.data ?? []);
 }
 function exportOptions() {
@@ -299,11 +300,12 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
 
       <div v-if="r.partners?.totals?.length" class="card mt" data-test="partners-report">
         <div class="row" style="justify-content: space-between"><h3>Delivery partners</h3><Button label="CSV" icon="pi pi-download" size="small" text @click="exportPartners" /></div>
-        <p class="muted small" style="margin: 0 0 8px">Orders entered at the POS for each partner. "Partner owes" = paid by partner, after refunds: check it against the partner's settlement.</p>
+        <p class="muted small" style="margin: 0 0 8px">Orders entered at the POS for each partner. "Partner owes" = paid by partner (incl. tax), after refunds; "Net due" = that minus the partner's commission: check it against the partner's settlement. Balances and payouts: Delivery partners page.</p>
         <div class="partner-tiles">
           <div v-for="t in r.partners.totals" :key="t.partner" class="ptile">
             <div><span class="pcode">{{ t.partner }}</span> {{ t.name }}</div>
-            <b class="num">{{ m(t.owed) }}</b>
+            <b class="num">{{ m(t.netDue) }}</b>
+            <div class="small muted">owes {{ m(t.owed) }} − commission {{ m(t.commission) }}</div>
             <div class="small muted">{{ t.orders }} order(s) · net {{ m(t.net) }}<span v-if="t.refunded"> · refunded {{ m(t.refunded) }}</span></div>
           </div>
         </div>
@@ -313,7 +315,9 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
           <Column field="orders" header="Orders" class="right" />
           <Column header="Net sales" class="right"><template #body="{ data }">{{ m(data.net) }}</template></Column>
           <Column header="Refunded" class="right"><template #body="{ data }">{{ data.refunded ? m(data.refunded) : '—' }}</template></Column>
-          <Column header="Partner owes" class="right"><template #body="{ data }"><b>{{ m(data.owed) }}</b></template></Column>
+          <Column header="Partner owes" class="right"><template #body="{ data }">{{ m(data.owed) }}</template></Column>
+          <Column header="Commission" class="right"><template #body="{ data }">{{ data.commission ? m(data.commission) : '—' }}</template></Column>
+          <Column header="Net due" class="right"><template #body="{ data }"><b>{{ m(data.netDue) }}</b></template></Column>
         </DataTable>
       </div>
 

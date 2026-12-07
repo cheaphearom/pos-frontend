@@ -126,7 +126,12 @@ Both pages need a super admin, or an admin with the **pricing** permission.
 **"Paid by GRAB"** (method `DELIVERY_PARTNER`), which is not counted as cash in the shift. The receipt and the kitchen
 ticket show the partner and order number. Partner orders work offline too: the partner list and partner prices are
 in the POS catalogue. A partner order cannot be split. **Sales** has a partner filter, and **Reports** has a
-Delivery partners card (orders, net sales, what each partner owes).
+Delivery partners card (orders, net sales, what each partner owes, its commission and the net due).
+
+**Settlement.** Each partner has a **commission %** (edit window on the Delivery partners page): the share of what it
+pays (order total incl. tax) it keeps. A new % applies to new orders only. The partner pays head office, so each
+partner card shows **one balance for all stores**: owes − commission − payouts recorded. **Payouts** records what the
+partner paid (amount, date, reference, note) and lists past payouts; one recorded by mistake can be deleted.
 
 ## Tests
 
