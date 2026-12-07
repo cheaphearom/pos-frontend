@@ -2,8 +2,10 @@
 
 The web app of a multi-store point of sale for shops and cafés, in one Vue app:
 
-- **POS till** (`/pos`): barcode scanner, offline mode, receipts, riel cash, cashier controls, X/Z reports
-- **Admin** (`/`): stores, products, stock, purchasing, promotions, coupons, wallet cards, users, reports
+- **POS till** (`/pos`): barcode scanner, offline mode, receipts, riel cash, cashier controls, X/Z reports,
+  delivery partner orders (Grab, foodpanda…)
+- **Admin** (`/`): stores, store groups, delivery partners, products, stock, purchasing, promotions, coupons,
+  wallet cards, users, reports
 - **Café screens**: barista screen, order board, customer display
 - **Online ordering** (`/order/<store>`): order ahead and table QR
 - **Member app** (`/m`): points, wallet, history, order ahead
@@ -104,6 +106,28 @@ The POS works out totals offline with the same rules as the API. `src/shared/` h
 
 Change both together. With pos-backend cloned next to this folder, `npm run check:shared` says whether they match.
 
+## Prices: store groups and delivery partners
+
+Prices are not set per store. Each product has a normal price, and:
+
+- **Store groups** (menu **Store groups**): stores that share one price list, e.g. `CITY` · City stores. Each group has
+  a short code and a name; a store is in at most one group. On the product screen the price table has one column per
+  group (and one row per size for sized products). No group price = the normal price.
+- **Delivery partners** (menu **Delivery partners**): Grab, foodpanda, Nham24… with a code, a name and on/off. The
+  product screen's price table has a column per partner in each group. Price of a partner order:
+  **partner × group price → store group price → normal price**.
+- **Bulk price changes** (Products → select → bulk) can target the normal price, a store group, or a delivery partner
+  in a group, now or on a schedule.
+
+Both pages need a super admin, or an admin with the **pricing** permission.
+
+**At the POS**, the order-type bar has a **Delivery** button: choose the partner and type the partner's order number
+(required). The cart, the product tiles and option prices switch to that partner's prices; the payment opens on
+**"Paid by GRAB"** (method `DELIVERY_PARTNER`), which is not counted as cash in the shift. The receipt and the kitchen
+ticket show the partner and order number. Partner orders work offline too: the partner list and partner prices are
+in the POS catalogue. A partner order cannot be split. **Sales** has a partner filter, and **Reports** has a
+Delivery partners card (orders, net sales, what each partner owes).
+
 ## Tests
 
 The browser tests drive the real app with Playwright against the built app (`vite preview` on port 4173) and the API
@@ -125,12 +149,23 @@ npm run test:e2e
 To run one suite: `node test/pos.e2e.cjs` (POS, café, bakery, online orders, member app, cashier controls, riel,
 Khmer, X/Z, purchasing, promotions, KHQR, wallet, coupons each have their own file).
 
+Store groups and delivery partners are not in `test:e2e`; run them on their own (they need the demo data's
+groups and partners, and clean up after themselves):
+
+```bash
+node test/storegroups.e2e.cjs
+```
+
+```bash
+node test/partners.e2e.cjs
+```
+
 ## Roles and access
 
 | Role | Can do |
 |---|---|
-| **SUPER_ADMIN** | Everything in every store: stores, products, prices, users, API keys, webhooks |
-| **STORE_MANAGER** | In their stores: stock, transfers, refunds, reports, store prices, manage cashiers |
+| **SUPER_ADMIN** | Everything in every store: stores, products, prices, store groups, delivery partners, users, API keys, webhooks |
+| **STORE_MANAGER** | In their stores: which products the store sells, stock, transfers, refunds, reports, manage cashiers |
 | **CASHIER** | In their stores: sell, open and close their own shift, look up products and customers |
 
 Every request is checked against the stores the user is assigned to. A cashier in PP01 cannot read or sell in SR01.
