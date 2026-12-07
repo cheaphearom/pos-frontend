@@ -157,8 +157,19 @@ function confirmPartner() {
   cart.partnerOrderNo = no.slice(0, 40);
   if (cart.orderType === 'DINE_IN') cart.orderType = 'TAKEAWAY';
   cart.tableNo = '';
+  // the partner sets the price: no promotions, coupons or member points on its orders
+  if (cart.customer || cart.coupon || cart.redeemPoints) {
+    cart.customer = null; cart.wallet = null; cart.coupon = null; cart.redeemPoints = 0;
+    notify.success(`${p.code} order`, 'Member, coupon and points removed: no promotions or points on delivery orders');
+  }
   if (changed) repriceCart();
   partnerDlg.value = false;
+}
+/** Delivery partner orders take no member, points or coupon. True (with a message) when the cart is one. */
+function partnerNoLoyalty() {
+  if (!cart.partner) return false;
+  notify.error(`No member, points or coupons on a ${cart.partner.code} order`);
+  return true;
 }
 /** Back to a walk-in sale: walk-in prices again */
 function clearPartner() {
@@ -204,10 +215,11 @@ function clearCart() {
 const promoData = ref<{ timeZone: string; promotions: PromoRule[] }>(readJson(`pos.promos:${app.currentStoreId}`, { timeZone: 'UTC', promotions: [] }));
 const now = ref(new Date());
 const clock = setInterval(() => (now.value = new Date()), 30_000); // happy hours start and end while the screen is open
+// Promotions do not apply to delivery partner orders (the partner sets the price); same rule as the server.
 const promos = computed(() =>
   applyPromotions(
     cart.lines.map((l) => ({ productId: l.productId, categoryId: l.categoryId ?? null, price: l.price, quantity: l.quantity })),
-    promoData.value.promotions,
+    cart.partner ? [] : promoData.value.promotions,
     app.currentStoreId!,
     now.value,
     promoData.value.timeZone,
@@ -377,6 +389,7 @@ async function scanCode(code: string) {
     }
     if (r.kind === 'voucher') return useVoucher(r.voucher);
     if (r.kind === 'coupon') {
+      if (partnerNoLoyalty()) return;
       cart.coupon = { ...r.coupon, value: r.coupon.value, minSpend: r.coupon.minSpend, maxDiscount: r.coupon.maxDiscount, productIds: r.coupon.productIds ?? [], categoryIds: r.coupon.categoryIds ?? [] };
       notify.success(`Coupon ${r.coupon.code}`, r.coupon.name);
     }
@@ -414,6 +427,7 @@ async function doSell() {
 function useWalletCard(card: any) {
   if (card.status === 'INACTIVE') return startActivate(card);
   if (card.status !== 'ACTIVE') return notify.error(`Wallet card ${cardShort(card.cardNumber)} is ${card.status.toLowerCase()}`);
+  if (partnerNoLoyalty()) return; // the partner pays a delivery order
   attachWallet(card);
   notify.success(`Wallet ${cardShort(card.cardNumber)}`, `${card.customer?.name ?? ''} · balance ${m(card.balance)}`);
 }
@@ -500,6 +514,7 @@ async function createCustomer() {
   } catch (e) { notify.error(e); }
 }
 function setCustomer(c: any) {
+  if (partnerNoLoyalty()) return;
   cart.customer = { id: c.id, name: c.name, code: c.code, phone: c.phone, points: c.points };
   cart.redeemPoints = 0;
   custDlg.value = false;
@@ -690,7 +705,7 @@ function doSplitEqual() {
 /** Totals of a held cart, worked out like the cart itself (today's promotions, discounts, coupon, tax, points). */
 function cartSummary(c: Cart) {
   try {
-    const pr = applyPromotions(c.lines.map((l) => ({ productId: l.productId, categoryId: l.categoryId ?? null, price: l.price, quantity: l.quantity })), promoData.value.promotions, app.currentStoreId!, now.value, promoData.value.timeZone);
+    const pr = applyPromotions(c.lines.map((l) => ({ productId: l.productId, categoryId: l.categoryId ?? null, price: l.price, quantity: l.quantity })), c.partner ? [] : promoData.value.promotions, app.currentStoreId!, now.value, promoData.value.timeZone);
     const ld = c.lines.map((l, i) => { const gross = r2(Number(l.price) * l.quantity); const promo = pr[i]?.discount ?? 0; return r2(promo + Math.min(l.discount || 0, r2(gross - promo))); });
     const couponOff = c.coupon ? couponForLines(c.coupon, c.lines.map((l, i) => ({ productId: l.productId, categoryId: l.categoryId ?? null, net: r2(r2(Number(l.price) * l.quantity) - ld[i]) }))).discount : 0;
     const t = priceCart(c.lines.map((l, i) => ({ price: l.price, quantity: l.quantity, discount: ld[i], taxable: l.taxable })), taxRate.value, { amount: r2((c.discount || 0) + couponOff) || undefined, percent: c.discountPercent || undefined });
@@ -1329,7 +1344,7 @@ function onKey(e: KeyboardEvent) {
   const dialogOpen = anyDialogOpen.value;
   if (e.key === 'F9' || (e.key === 'Enter' && e.ctrlKey)) { e.preventDefault(); if (!dialogOpen) openPay(); }
   else if (e.key === 'F2') { e.preventDefault(); focusSearch(); }
-  else if (e.key === 'F4' && !dialogOpen) { e.preventDefault(); custDlg.value = true; }
+  else if (e.key === 'F4' && !dialogOpen) { e.preventDefault(); if (!partnerNoLoyalty()) custDlg.value = true; }
   else if (e.key === 'Enter' && receiptDlg.value) { e.preventDefault(); nextSale(); }
   else if (!dialogOpen && document.activeElement === document.body && e.key.length === 1) focusSearch(); // scanner typing anywhere
 }
@@ -1491,6 +1506,7 @@ async function logout() {
             </div>
             <Button icon="pi pi-times" text rounded size="small" aria-label="Remove customer" @click="cart.customer = null; cart.wallet = null; cart.redeemPoints = 0" />
           </template>
+          <span v-else-if="cart.partner" class="small muted" data-test="partner-no-member">No member, points or promotions on {{ cart.partner.code }} orders</span>
           <Button v-else label="Add member (F4)" icon="pi pi-user-plus" text size="small" @click="custDlg = true" />
         </div>
         <div v-if="cart.onlineOrderId" class="online-link">
