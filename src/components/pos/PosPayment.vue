@@ -388,6 +388,14 @@ watch(
           </div>
           <Button :label="payments.length ? 'Add' : 'Pay'" icon="pi pi-check" size="large" :disabled="!!nonCashError || !amount" @click="add()" />
         </div>
+        <div v-if="isCash && rate" class="change-mode" data-test="change-mode">
+          <span class="cm-label">Give change as</span>
+          <SelectButton v-model="changeMode" :options="CHANGE_MODES" option-label="l" option-value="v" :allow-empty="false" fluid />
+        </div>
+        <div v-else class="field">
+          <label>Reference (approval code, transaction id)</label>
+          <InputText v-model="reference" @keydown.enter.prevent="add()" />
+        </div>
         <NumPad v-if="touch" v-model="amount" :decimals="method === 'CASH_KHR' ? 0 : 2" :enter-label="payments.length ? 'Add' : 'Pay'" class="numpad"
           @enter="!nonCashError && amount && add()" />
         <div v-if="method === 'CASH'" class="quick">
@@ -395,14 +403,6 @@ watch(
         </div>
         <div v-else-if="method === 'CASH_KHR'" class="quick khr">
           <Button v-for="q in quickKhr" :key="q" :label="formatKhr(q)" severity="secondary" outlined @click="add(q)" />
-        </div>
-        <div v-if="isCash && rate" class="row change-mode">
-          <span class="small muted">Give change as</span>
-          <SelectButton v-model="changeMode" :options="CHANGE_MODES" option-label="l" option-value="v" :allow-empty="false" size="small" />
-        </div>
-        <div v-else class="field">
-          <label>Reference (approval code, transaction id)</label>
-          <InputText v-model="reference" @keydown.enter.prevent="add()" />
         </div>
         <small v-if="nonCashError" class="neg">{{ nonCashError }}</small>
         <small v-if="method === 'KHQR' && !online" class="muted">Offline: KHQR codes cannot be checked. Enter the bank reference after checking the payment.</small>
@@ -450,7 +450,11 @@ watch(
 .quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 .quick :deep(.p-button) { padding: 12px 6px; font-size: 16px; font-weight: 700; }
 .khr-due { font-size: 18px; font-weight: 700; }
-.change-mode { gap: 10px; }
+.change-mode { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
+.cm-label { font-size: 16px; font-weight: 700; }
+.change-mode :deep(.p-togglebutton) { padding: 12px 10px; font-size: 18px; font-weight: 700; }
+.change-mode :deep(.p-togglebutton-checked) { background: var(--p-primary-color); border-color: var(--p-primary-color); color: var(--p-primary-contrast-color, #fff); }
+.change-mode :deep(.p-togglebutton-checked .p-togglebutton-content) { background: transparent; color: inherit; box-shadow: none; }
 .paid { display: grid; gap: 4px; border-top: 1px solid var(--border); padding-top: 10px; }
 .change { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: color-mix(in srgb, var(--good) 13%, var(--surface)); border: 1px solid color-mix(in srgb, var(--good) 30%, transparent); border-radius: 14px; padding: 14px 16px; }
 :deep(.amount-input) { font-size: 22px; font-weight: 650; }
