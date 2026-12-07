@@ -27,7 +27,7 @@ watch(visible, (v) => {
 
 const storeOptions = computed(() => [{ id: null, label: 'All stores' }, ...app.stores.map((s) => ({ id: s.id, label: `${s.code} · ${s.name}` }))]);
 const SOURCE: Record<string, string> = {
-  CREATE: 'New product', EDIT: 'Edited', STORE_PRICE: 'Store price', SIZE_PRICES: 'Size prices', BULK: 'Bulk change',
+  CREATE: 'New product', EDIT: 'Edited', STORE_PRICE: 'Store price', GROUP_PRICE: 'Group price', STORE_GROUP: 'Store group change', SIZE_PRICES: 'Size prices', BULK: 'Bulk change',
   SCHEDULED: 'Scheduled change', BROWN_SYNC: 'BROWN sync', IMPORT: 'Import',
 };
 function diff(r: any) {

@@ -80,6 +80,7 @@ const sections: { title: string; items: NavItem[] }[] = [
   { title: 'Administration', items: [
     { to: '/users', label: 'Users', icon: 'pi pi-users', roles: ['STORE_MANAGER'] },
     { to: '/stores', label: 'Stores', icon: 'pi pi-building', perm: 'stores' },
+    { to: '/store-groups', label: 'Store groups', icon: 'pi pi-sitemap', perm: 'pricing' },
     { to: '/audit', label: 'Audit log', icon: 'pi pi-shield', roles: ['STORE_MANAGER'] },
     { to: '/integrations', label: 'Integrations', icon: 'pi pi-link', perm: 'integrations' },
     { to: '/monitor', label: 'System monitor', icon: 'pi pi-chart-line', perm: 'monitor' },

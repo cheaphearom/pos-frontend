@@ -23,23 +23,16 @@ stock.load();
 const low = (r: any) => Number(r.reorderLevel) > 0 && Number(r.quantity) <= Number(r.reorderLevel);
 const moveSeverity: Record<string, string> = { SALE: 'info', REFUND: 'warn', PURCHASE: 'success', ADJUSTMENT: 'secondary', TRANSFER_IN: 'success', TRANSFER_OUT: 'contrast' };
 
-// ── Edit reorder level / store price
+// ── Edit reorder level (prices are set per store group: Admin → Store groups / Products)
 const editDlg = ref(false);
-const edit = reactive({ productId: '', name: '', defaultPrice: '0', reorderLevel: 0, useOverride: false, priceOverride: 0 });
+const edit = reactive({ productId: '', name: '', reorderLevel: 0 });
 function openEdit(r: any) {
-  Object.assign(edit, {
-    productId: r.productId, name: r.product.name, defaultPrice: r.product.sellPrice,
-    reorderLevel: Number(r.reorderLevel), useOverride: r.priceOverride !== null,
-    priceOverride: Number(r.priceOverride ?? r.product.sellPrice),
-  });
+  Object.assign(edit, { productId: r.productId, name: r.product.name, reorderLevel: Number(r.reorderLevel) });
   editDlg.value = true;
 }
 async function saveEdit() {
   try {
-    await api.put(`/inventory/${app.currentStoreId}/${edit.productId}`, {
-      reorderLevel: edit.reorderLevel,
-      priceOverride: edit.useOverride ? edit.priceOverride : null,
-    });
+    await api.put(`/inventory/${app.currentStoreId}/${edit.productId}`, { reorderLevel: edit.reorderLevel });
     editDlg.value = false;
     notify.success('Saved', edit.name);
     stock.load();
@@ -111,17 +104,17 @@ watch(tab, (t) => t === 'stock' && (history.filters.productId = null));
           </template>
         </Column>
         <Column header="Reorder at" class="right"><template #body="{ data }">{{ qty(data.reorderLevel) }}</template></Column>
-        <Column header="Store price" class="right">
+        <Column header="Price" class="right">
           <template #body="{ data }">
             {{ money(data.priceOverride ?? data.product.sellPrice, cur) }}
-            <div v-if="data.priceOverride !== null" class="small muted">default {{ money(data.product.sellPrice, cur) }}</div>
+            <div v-if="data.priceOverride !== null" class="small muted">group price · normal {{ money(data.product.sellPrice, cur) }}</div>
           </template>
         </Column>
         <Column header="Stock value (cost)" class="right"><template #body="{ data }">{{ money(Math.max(0, Number(data.quantity)) * Number(data.product.costPrice), cur) }}</template></Column>
         <Column class="right" style="width: 110px">
           <template #body="{ data }">
             <Button icon="pi pi-history" text rounded aria-label="History" v-tooltip="'History'" @click="showHistory(data.productId)" />
-            <Button icon="pi pi-pencil" text rounded aria-label="Edit" v-tooltip="'Reorder level & price'" @click="openEdit(data)" />
+            <Button icon="pi pi-pencil" text rounded aria-label="Edit" v-tooltip="'Reorder level'" @click="openEdit(data)" />
           </template>
         </Column>
       </DataTable>
@@ -149,8 +142,7 @@ watch(tab, (t) => t === 'stock' && (history.filters.productId = null));
     <Dialog v-model:visible="editDlg" :header="edit.name" modal :style="{ width: '440px' }">
       <form class="form" @submit.prevent="saveEdit">
         <div class="field"><label>Reorder level</label><InputNumber v-model="edit.reorderLevel" :min="0" :max-fraction-digits="3" fluid /><span class="hint">Shown as low stock at or below this quantity. 0 = no alert.</span></div>
-        <label class="row"><ToggleSwitch v-model="edit.useOverride" /> Use a special price in this store</label>
-        <div v-if="edit.useOverride" class="field"><label>Store price (default {{ money(edit.defaultPrice, cur) }})</label><InputNumber v-model="edit.priceOverride" :min="0" :min-fraction-digits="2" :max-fraction-digits="2" fluid /></div>
+        <p class="hint" style="margin: 0">Prices are set per store group (Products → Price by store group).</p>
         <div class="row" style="justify-content: flex-end"><Button type="submit" label="Save" icon="pi pi-check" /></div>
       </form>
     </Dialog>

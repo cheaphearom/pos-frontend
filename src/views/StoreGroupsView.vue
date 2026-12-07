@@ -1,0 +1,241 @@
+<!-- Copyright (c) 2026 Chea Phearom. All rights reserved. Proprietary and confidential: see the LICENSE file. -->
+<script setup lang="ts">
+/**
+ * Store groups: prices are set per group (e.g. Delivery partner, Roastery store), never per store.
+ * Each store is in one group; a product without a group price sells at its normal price.
+ */
+import { computed, onMounted, reactive, ref } from 'vue';
+import { api } from '@/api/client';
+import { useNotify } from '@/composables/useNotify';
+import RadioButton from 'primevue/radiobutton';
+import { nameColor } from '@/utils/colors';
+
+type GStore = { id: string; code: string; name: string; isActive: boolean; groupId: string | null; oldStorePrices: number };
+type Group = { id: string; name: string; note: string | null; priceCount: number; stores: GStore[] };
+type Diff = { productId: string; sku: string; name: string; store: string; group: string; keep: 'GROUP' | 'STORE' };
+
+const notify = useNotify();
+const groups = ref<Group[]>([]);
+const ungrouped = ref<GStore[]>([]);
+const loading = ref(false);
+const allStores = computed(() => [...groups.value.flatMap((g) => g.stores), ...ungrouped.value].sort((a, b) => a.code.localeCompare(b.code)));
+const groupName = (id: string | null) => groups.value.find((g) => g.id === id)?.name ?? null;
+const oldPriceStores = computed(() => ungrouped.value.filter((s) => s.oldStorePrices > 0));
+
+async function load() {
+  loading.value = true;
+  try {
+    const r = await api.get<{ groups: Group[]; ungrouped: GStore[] }>('/store-groups');
+    groups.value = r.groups;
+    ungrouped.value = r.ungrouped;
+  } catch (e) { notify.error(e); } finally { loading.value = false; }
+}
+
+// ── New / rename a group
+const dlg = ref(false);
+const form = reactive({ id: '', name: '', note: '' });
+const saving = ref(false);
+function openGroup(g?: Group) {
+  Object.assign(form, { id: g?.id ?? '', name: g?.name ?? '', note: g?.note ?? '' });
+  dlg.value = true;
+}
+async function saveGroup() {
+  if (form.name.trim().length < 2) return notify.error('Type the group name');
+  saving.value = true;
+  try {
+    const body = { name: form.name.trim(), note: form.note.trim() || null };
+    if (form.id) await api.patch(`/store-groups/${form.id}`, body);
+    else await api.post('/store-groups', body);
+    notify.success(form.id ? 'Group saved' : 'Group created', body.name);
+    dlg.value = false;
+    await load();
+  } catch (e) { notify.error(e); } finally { saving.value = false; }
+}
+async function removeGroup(g: Group) {
+  const n = g.stores.length;
+  if (!confirm(`Delete the group "${g.name}" and its ${g.priceCount} price(s)?${n ? `\n\n${n} store(s) will sell at the normal prices.` : ''}`)) return;
+  try {
+    await api.del(`/store-groups/${g.id}`);
+    notify.success('Group deleted', g.name);
+    await load();
+  } catch (e) { notify.error(e); }
+}
+
+// ── Put a store in a group: when its prices differ from the group's, choose which to keep
+const pick = reactive<Record<string, string | null>>({});
+const join = reactive({ open: false, busy: false, group: null as Group | null, store: null as GStore | null, diffs: [] as Diff[] });
+const storeOptions = (g: Group) => allStores.value
+  .filter((s) => s.groupId !== g.id)
+  .map((s) => ({ id: s.id, label: `${s.code} ${s.name}${s.groupId ? ` (now in ${groupName(s.groupId)})` : ''}${!s.isActive ? ' · inactive' : ''}` }));
+async function addStore(g: Group, storeId: string | null) {
+  pick[g.id] = null;
+  const store = allStores.value.find((s) => s.id === storeId);
+  if (!store) return;
+  try {
+    const prev = await api.get<{ adoptAll: boolean; differences: Omit<Diff, 'keep'>[] }>(`/store-groups/${g.id}/join-preview`, { storeId: store.id });
+    if (!prev.differences.length) {
+      const msg = prev.adoptAll && store.oldStorePrices
+        ? `Put ${store.code} in "${g.name}"?\n\nThe group is empty: ${store.code}'s ${store.oldStorePrices} store price(s) become the group's prices.`
+        : `Put ${store.code} in "${g.name}"?${store.groupId ? `\n\nIt leaves "${groupName(store.groupId)}".` : ''}\nIts prices are the same as the group's.`;
+      if (!confirm(msg)) return;
+      return doJoin(g, store, []);
+    }
+    Object.assign(join, { open: true, busy: false, group: g, store, diffs: prev.differences.map((d) => ({ ...d, keep: 'GROUP' as const })) });
+  } catch (e) { notify.error(e); }
+}
+function keepAll(k: 'GROUP' | 'STORE') {
+  for (const d of join.diffs) d.keep = k;
+}
+const keptStore = computed(() => join.diffs.filter((d) => d.keep === 'STORE').length);
+async function doJoin(g: Group, store: GStore, keep: string[]) {
+  join.busy = true;
+  try {
+    await api.put(`/store-groups/stores/${store.id}`, { groupId: g.id, keepStorePrices: keep });
+    notify.success(`${store.code} is in "${g.name}"`, keep.length ? `${keep.length} store price(s) now used by the whole group` : 'It sells at the group prices. Tills update within 5 minutes.');
+    join.open = false;
+    await load();
+  } catch (e) { notify.error(e); } finally { join.busy = false; }
+}
+async function takeOut(g: Group, s: GStore) {
+  if (!confirm(`Take ${s.code} out of "${g.name}"?\n\n${s.code} will sell at the normal prices until you put it in another group.`)) return;
+  try {
+    await api.put(`/store-groups/stores/${s.id}`, { groupId: null });
+    notify.success(`${s.code} taken out of "${g.name}"`, 'It sells at the normal prices.');
+    await load();
+  } catch (e) { notify.error(e); }
+}
+
+onMounted(load);
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <h1>Store groups</h1>
+        <div class="sub">Prices are set per group, not per store. Each store is in one group; a product without a group price sells at its normal price.</div>
+      </div>
+      <div class="actions">
+        <Button label="New group" icon="pi pi-plus" data-test="group-new" @click="openGroup()" />
+      </div>
+    </div>
+
+    <Message v-if="oldPriceStores.length" severity="warn" :closable="false" data-test="old-prices">
+      <b>{{ oldPriceStores.map((s) => s.code).join(', ') }}</b> still {{ oldPriceStores.length === 1 ? 'has' : 'have' }} old store prices.
+      Put {{ oldPriceStores.length === 1 ? 'it' : 'each one' }} in a group: the prices move into the group (you choose when they differ).
+    </Message>
+
+    <div v-if="!groups.length && !loading" class="card empty">
+      <i class="pi pi-sitemap" />
+      <div><b>No store groups yet.</b> Create one (e.g. "Delivery partner", "Roastery store"), then add its stores.</div>
+    </div>
+
+    <div class="groups">
+      <div v-for="g in groups" :key="g.id" class="card group" data-test="group-card">
+        <div class="g-head">
+          <span class="g-ico" :style="{ '--c': nameColor(g.name) }"><i class="pi pi-sitemap" /></span>
+          <div class="g-title">
+            <b class="g-name">{{ g.name }}</b>
+            <div class="small muted">{{ g.stores.length }} store(s) · {{ g.priceCount }} group price(s)<template v-if="g.note"> · {{ g.note }}</template></div>
+          </div>
+          <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Rename" v-tooltip.top="'Rename'" @click="openGroup(g)" />
+          <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Delete group" v-tooltip.top="'Delete group'" data-test="group-del" @click="removeGroup(g)" />
+        </div>
+        <div class="chips">
+          <span v-for="s in g.stores" :key="s.id" class="chip" :class="{ off: !s.isActive }" data-test="group-store">
+            <b>{{ s.code }}</b> {{ s.name }}
+            <button type="button" class="x" :aria-label="`Take ${s.code} out`" @click="takeOut(g, s)"><i class="pi pi-times" /></button>
+          </span>
+          <span v-if="!g.stores.length" class="muted small">No stores yet</span>
+        </div>
+        <Select :model-value="pick[g.id] ?? null" :options="storeOptions(g)" option-label="label" option-value="id" placeholder="+ Add a store" filter
+          size="small" class="add" data-test="group-add" @update:model-value="addStore(g, $event)" />
+      </div>
+
+      <div v-if="ungrouped.length" class="card group none" data-test="ungrouped">
+        <div class="g-head">
+          <span class="g-ico none"><i class="pi pi-inbox" /></span>
+          <div class="g-title">
+            <b class="g-name">No group</b>
+            <div class="small muted">Normal prices{{ oldPriceStores.length ? ', or their old store prices' : '' }}. Add them to a group above.</div>
+          </div>
+        </div>
+        <div class="chips">
+          <span v-for="s in ungrouped" :key="s.id" class="chip" :class="{ off: !s.isActive }">
+            <b>{{ s.code }}</b> {{ s.name }}
+            <Tag v-if="s.oldStorePrices" :value="`${s.oldStorePrices} old price(s)`" severity="warn" />
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <Dialog v-model:visible="dlg" :header="form.id ? 'Rename group' : 'New store group'" modal :style="{ width: '460px' }" :breakpoints="{ '520px': '95vw' }">
+      <form class="form" @submit.prevent="saveGroup">
+        <div class="field"><label for="g-name">Name *</label><InputText id="g-name" v-model="form.name" maxlength="80" placeholder="e.g. Delivery partner" autofocus /></div>
+        <div class="field"><label for="g-note">Note</label><InputText id="g-note" v-model="form.note" maxlength="200" placeholder="e.g. Grab and foodpanda shops" /></div>
+        <div class="row" style="justify-content: flex-end">
+          <Button label="Cancel" text severity="secondary" @click="dlg = false" />
+          <Button type="submit" label="Save" icon="pi pi-check" :loading="saving" data-test="group-save" />
+        </div>
+      </form>
+    </Dialog>
+
+    <Dialog v-model:visible="join.open" :header="`Put ${join.store?.code} in ${join.group?.name}`" modal :style="{ width: '760px' }" :breakpoints="{ '820px': '96vw' }">
+      <div class="form" data-test="join-dlg">
+        <p class="muted" style="margin: 0">
+          {{ join.diffs.length }} product(s) have a different price in <b>{{ join.store?.code }}</b> and in <b>{{ join.group?.name }}</b>.
+          Choose the price the whole group uses. Other products use the group price.
+        </p>
+        <div class="row" style="gap: 6px">
+          <Button label="All: group price" size="small" severity="secondary" outlined @click="keepAll('GROUP')" />
+          <Button :label="`All: ${join.store?.code} price`" size="small" severity="secondary" outlined @click="keepAll('STORE')" />
+        </div>
+        <div class="diffs">
+          <table>
+            <thead><tr><th>Product</th><th>{{ join.group?.name }}</th><th>{{ join.store?.code }} now</th></tr></thead>
+            <tbody>
+              <tr v-for="d in join.diffs" :key="d.productId" data-test="join-diff">
+                <td><b>{{ d.name }}</b><div class="mono small muted">{{ d.sku }}</div></td>
+                <td><label class="opt" :class="{ on: d.keep === 'GROUP' }"><RadioButton v-model="d.keep" value="GROUP" :input-id="'g-' + d.productId" /> {{ d.group }}</label></td>
+                <td><label class="opt" :class="{ on: d.keep === 'STORE' }"><RadioButton v-model="d.keep" value="STORE" :input-id="'s-' + d.productId" /> {{ d.store }}</label></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <Message v-if="keptStore" severity="info" :closable="false" size="small">
+          {{ keptStore }} price(s) from {{ join.store?.code }} become the group price, for every store in {{ join.group?.name }}.
+        </Message>
+        <div class="row" style="justify-content: flex-end">
+          <Button label="Cancel" text severity="secondary" @click="join.open = false" />
+          <Button :label="`Put ${join.store?.code} in the group`" icon="pi pi-check" :loading="join.busy" data-test="join-save"
+            @click="doJoin(join.group!, join.store!, join.diffs.filter((d) => d.keep === 'STORE').map((d) => d.productId))" />
+        </div>
+      </div>
+    </Dialog>
+  </div>
+</template>
+
+<style scoped>
+.groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; margin-top: 14px; }
+.group { display: grid; gap: 12px; align-content: start; }
+.group.none { border-style: dashed; }
+.g-head { display: flex; align-items: center; gap: 10px; }
+.g-ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--c, var(--p-primary-color)) 16%, transparent); color: var(--c, var(--p-primary-color)); }
+.g-ico.none { --c: var(--muted, #888); }
+.g-title { flex: 1; min-width: 0; }
+.g-name { font-size: 17px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 14px; }
+.chip.off { opacity: .55; }
+.chip .x { border: 0; background: transparent; color: var(--muted, #888); cursor: pointer; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; }
+.chip .x:hover { background: color-mix(in srgb, var(--bad, #dc2626) 14%, transparent); color: var(--bad, #dc2626); }
+.add { width: 100%; }
+.empty { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+.empty i { font-size: 28px; color: var(--p-primary-color); }
+.diffs { max-height: 50vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+.diffs table { width: 100%; border-collapse: collapse; }
+.diffs th { position: sticky; top: 0; background: var(--surface); text-align: left; font-size: 13px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.diffs td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.opt { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.opt.on { background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); font-weight: 600; }
+</style>

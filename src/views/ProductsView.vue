@@ -32,16 +32,15 @@ const listingOptions = computed(() => [
   { l: 'All', v: 'all' },
 ]);
 
-// ── Which stores sell the product, and their own price (empty = the normal selling price)
-type StoreRow = { storeId: string; code: string; name: string; sells: boolean; price: number | null; was?: { sells: boolean; price: number | null }; sizes?: Record<string, number | null>; wasSizes?: string };
+// ── Which stores sell the product (prices are set per store group, below)
+type StoreRow = { storeId: string; code: string; name: string; sells: boolean; was?: { sells: boolean } };
 const storeRows = ref<StoreRow[]>([]);
 const loadingStores = ref(false);
 function initStores(inventory: any[], isNew: boolean) {
   storeRows.value = app.stores.map((s) => {
     const inv = inventory.find((i) => i.storeId === s.id);
     const sells = isNew ? s.id === app.currentStoreId : !!inv?.isListed;
-    const price = inv?.priceOverride != null ? Number(inv.priceOverride) : null;
-    return { storeId: s.id, code: s.code, name: s.name, sells, price, was: isNew ? undefined : { sells, price } };
+    return { storeId: s.id, code: s.code, name: s.name, sells, was: isNew ? undefined : { sells } };
   });
 }
 // New product: tick the stores that sell it (the store chosen at the top is ticked to start with)
@@ -49,23 +48,28 @@ const allTicked = computed(() => storeRows.value.length > 0 && storeRows.value.e
 function tickAll(on: boolean) {
   for (const r of storeRows.value) r.sells = on;
 }
-const storesChanged = (r: StoreRow) => !r.was || r.was.sells !== r.sells || r.was.price !== r.price;
+const storesChanged = (r: StoreRow) => !r.was || r.was.sells !== r.sells;
 
-// ── Drinks with sizes: the full price of each size (S / M / L) in each store
+// ── Prices per store group (empty = the normal selling price); drinks with sizes: the full price of each size
+type GroupRow = { groupId: string; name: string; stores: number; price: number | null; was?: number | null; sizes?: Record<string, number | null>; wasSizes?: string };
+const groupRows = ref<GroupRow[]>([]);
 const sizes = ref<{ id: string; name: string }[]>([]);
+const normalSizes = ref<Record<string, number | null>>({});
 const sized = computed(() => sizes.value.length > 0 && !form.isIngredient);
-function initSizes(sp: { sizes: { id: string; name: string }[]; stores: { storeId: string; prices: Record<string, number | null> }[] } | null) {
+const canPrice = computed(() => auth.has('pricing'));
+function initGroups(gp: { groups: { groupId: string; name: string; stores: number; price: number | null }[] } | null, sp: { sizes: { id: string; name: string }[]; normal?: Record<string, number | null>; groups?: { groupId: string; prices: Record<string, number | null> }[] } | null, fresh = false) {
   sizes.value = sp?.sizes ?? [];
-  for (const r of storeRows.value) {
-    const own = sp?.stores.find((x) => x.storeId === r.storeId)?.prices;
-    r.sizes = Object.fromEntries(sizes.value.map((o) => [o.id, own?.[o.id] ?? null]));
-    r.wasSizes = JSON.stringify(r.sizes);
-  }
+  normalSizes.value = sp?.normal ?? {};
+  groupRows.value = (gp?.groups ?? []).map((g) => {
+    const own = sp?.groups?.find((x) => x.groupId === g.groupId)?.prices;
+    const sz = Object.fromEntries(sizes.value.map((o) => [o.id, own?.[o.id] ?? null]));
+    return { ...g, was: fresh ? undefined : g.price, sizes: sz, wasSizes: fresh ? undefined : JSON.stringify(sz) };
+  });
 }
-const sizesChanged = (r: StoreRow) => r.sells && JSON.stringify(r.sizes) !== r.wasSizes;
-
-/** The store chosen at the top of the admin portal */
-const hereRow = computed(() => storeRows.value.find((r) => r.storeId === app.currentStoreId) ?? null);
+const groupChanged = (r: GroupRow) => r.was === undefined ? r.price !== null : r.was !== r.price;
+const groupSizesChanged = (r: GroupRow) => JSON.stringify(r.sizes) !== r.wasSizes && sizes.value.some((o) => r.sizes?.[o.id] != null);
+/** The group of the store chosen at the top of the admin portal */
+const hereGroup = computed(() => groupRows.value.find((g) => g.groupId === (app.currentStore as any)?.groupId) ?? null);
 
 /** Turn "sold in this store" on or off from the list (super admin, or this store's manager). */
 async function toggleListed(p: Product, on: boolean) {
@@ -100,25 +104,31 @@ function openHistory(p?: { id: string; name: string } | null) {
 // ── Bulk price change: tick products, choose the change, preview old → new, apply
 const selected = ref<Product[]>([]);
 const bulkDlg = ref(false);
-const bulk = reactive({ scope: 'ALL' as 'ALL' | 'STORE', type: 'PERCENT' as 'PERCENT' | 'AMOUNT' | 'SET', value: null as number | null, round: null as number | null, busy: false, when: 'NOW' as 'NOW' | 'LATER', runAt: null as Date | null });
+const bulk = reactive({ scope: 'ALL' as 'ALL' | 'GROUP', groupId: null as string | null, type: 'PERCENT' as 'PERCENT' | 'AMOUNT' | 'SET', value: null as number | null, round: null as number | null, busy: false, when: 'NOW' as 'NOW' | 'LATER', runAt: null as Date | null });
 const fmtWhen = (d: Date | string | null) => (d ? new Date(d).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 const minRunAt = computed(() => new Date(Date.now() + 2 * 60_000));
 const bulkPreview = ref<any>(null);
 /** The settings the preview was made with: Apply only applies what was previewed */
-const bulkKey = computed(() => JSON.stringify([bulk.scope, bulk.type, bulk.value, bulk.round, app.currentStoreId, selected.value.map((p) => p.id)]));
+const bulkKey = computed(() => JSON.stringify([bulk.scope, bulk.groupId, bulk.type, bulk.value, bulk.round, selected.value.map((p) => p.id)]));
+const groupList = ref<{ id: string; name: string; stores: unknown[] }[]>([]);
 const previewKey = ref('');
 const bulkBody = () => ({
-  productIds: selected.value.map((p) => p.id), scope: bulk.scope, storeId: bulk.scope === 'STORE' ? app.currentStoreId : undefined,
+  productIds: selected.value.map((p) => p.id), scope: bulk.scope, groupId: bulk.scope === 'GROUP' ? bulk.groupId ?? undefined : undefined,
   change: { type: bulk.type, value: bulk.value }, round: bulk.round ?? undefined,
 });
-function openBulk() {
+async function openBulk() {
   Object.assign(bulk, { value: null, busy: false });
+  api.get<{ groups: any[] }>('/store-groups').then((r) => {
+    groupList.value = r.groups;
+    if (!bulk.groupId || !r.groups.some((g) => g.id === bulk.groupId)) bulk.groupId = r.groups.find((g) => g.id === (app.currentStore as any)?.groupId)?.id ?? r.groups[0]?.id ?? null;
+  }).catch(() => (groupList.value = []));
   bulkPreview.value = null;
   previewKey.value = '';
   bulkDlg.value = true;
 }
 async function previewBulk() {
   if (bulk.value === null) return notify.error(bulk.type === 'SET' ? 'Type the new price' : 'Type how much to change');
+  if (bulk.scope === 'GROUP' && !bulk.groupId) return notify.error('Choose the store group');
   if (bulk.type === 'SET' && bulk.value < 0) return notify.error('A price cannot be below $0');
   bulk.busy = true;
   try {
@@ -156,7 +166,7 @@ const schedDlg = ref(false);
 const schedules = ref<any[]>([]);
 const pendingSchedules = computed(() => schedules.value.filter((x) => x.status === 'PENDING' || x.status === 'RUNNING').length);
 async function loadSchedules() {
-  if (!auth.has('products')) return;
+  if (!auth.has('pricing')) return;
   try { schedules.value = await api.get('/products/price-schedules'); } catch { /* the list stays as it was */ }
 }
 async function cancelSchedule(x: any) {
@@ -248,8 +258,9 @@ async function duplicate() {
     sku: `${src.sku}-COPY`.slice(0, 50), name: `${src.name} (copy)`.slice(0, 200), nameKm: src.nameKm,
     imageUrl: ownPhoto(src.imageUrl) ? '' : src.imageUrl,
   });
-  // every store row counts as new, so its sells / price / size prices are saved for the copy
-  storeRows.value = storeRows.value.map((r) => ({ ...r, was: undefined, wasSizes: undefined }));
+  // every store and group row counts as new, so where it is sold and its group prices are saved for the copy
+  storeRows.value = storeRows.value.map((r) => ({ ...r, was: undefined }));
+  groupRows.value = groupRows.value.map((g) => ({ ...g, was: undefined, wasSizes: undefined }));
   resetPhoto();
   if (file) Object.assign(photo, { file, preview: URL.createObjectURL(file) });
   dupFrom.value = src.name;
@@ -264,6 +275,8 @@ function openNew(ingredient = false) {
   Object.assign(pack, { size: null, price: null });
   initStores([], true);
   sizes.value = [];
+  groupRows.value = [];
+  if (canPrice.value) api.get<any>('/store-groups').then((r) => initGroups({ groups: r.groups.map((g: any) => ({ groupId: g.id, name: g.name, stores: g.stores.length, price: null })) }, null, true)).catch(() => {});
   resetPhoto();
   dupFrom.value = '';
   dialog.value = true;
@@ -271,11 +284,16 @@ function openNew(ingredient = false) {
 async function edit(p: Product) {
   storeRows.value = [];
   sizes.value = [];
+  groupRows.value = [];
   loadingStores.value = true;
   resetPhoto((p as any).imageUrl ?? '');
   dupFrom.value = '';
-  const loaded = Promise.all([api.get<any>(`/products/${p.id}`), api.get<any>(`/products/${p.id}/size-prices`).catch(() => null)])
-    .then(([d, sp]) => { initStores(d.inventory ?? [], false); initSizes(sp); })
+  const loaded = Promise.all([
+    api.get<any>(`/products/${p.id}`),
+    api.get<any>(`/products/${p.id}/size-prices`).catch(() => null),
+    canPrice.value ? api.get<any>(`/store-groups/products/${p.id}`).catch(() => null) : Promise.resolve(null),
+  ])
+    .then(([d, sp, gp]) => { initStores(d.inventory ?? [], false); initGroups(gp, sp); })
     .catch((e) => notify.error(e))
     .finally(() => (loadingStores.value = false));
   Object.assign(form, {
@@ -293,10 +311,6 @@ async function edit(p: Product) {
 async function save() {
   if (!form.id && !storeRows.value.some((r) => r.sells)) return notify.error('Choose at least one store that sells this product');
   if (form.id && loadingStores.value) return;
-  if (sized.value) {
-    const missing = storeRows.value.find((r) => sizesChanged(r) && sizes.value.every((o) => r.sizes?.[o.id] == null));
-    if (missing) return notify.error(`Enter the size prices for ${missing.code}`);
-  }
   saving.value = true;
   try {
     // Only the form's own fields: the edited product also carries createdAt, category, price, stock...
@@ -305,27 +319,19 @@ async function save() {
     let pid = id;
     if (id) {
       await api.patch(`/products/${id}`, payload);
-      for (const r of storeRows.value.filter(storesChanged)) {
-        // with sizes, the store's price comes from its size prices (saved below)
-        await api.put(`/inventory/${r.storeId}/${id}`, sized.value ? { isListed: r.sells } : { isListed: r.sells, priceOverride: r.price });
-      }
-      const changed = sized.value ? storeRows.value.filter(sizesChanged) : [];
-      if (changed.length) {
-        await api.put(`/products/${id}/size-prices`, { stores: changed.map((r) => ({ storeId: r.storeId, prices: sizes.value.map((o) => ({ optionId: o.id, price: r.sizes![o.id] })) })) });
-      }
+      for (const r of storeRows.value.filter(storesChanged)) await api.put(`/inventory/${r.storeId}/${id}`, { isListed: r.sells });
     } else {
-      const created = await api.post<{ id: string }>('/products', { ...payload, isActive: undefined, stores: storeRows.value.filter((r) => r.sells).map((r) => ({ storeId: r.storeId, price: r.price })) });
+      const created = await api.post<{ id: string }>('/products', { ...payload, isActive: undefined, stores: storeRows.value.filter((r) => r.sells).map((r) => ({ storeId: r.storeId })) });
       pid = created.id;
-      // a copy of a drink with sizes: its size prices too; a newly ticked store gets the prices shown in the form
-      const formSizes = hereRow.value?.sizes;
-      if (sized.value && formSizes) {
-        for (const r of storeRows.value) {
-          if (r.sells && sizes.value.every((o) => r.sizes?.[o.id] == null)) r.sizes = { ...formSizes };
-        }
-      }
-      const withSizes = sized.value ? storeRows.value.filter((r) => r.sells && sizes.value.some((o) => r.sizes?.[o.id] != null)) : [];
-      if (withSizes.length) {
-        await api.put(`/products/${pid}/size-prices`, { stores: withSizes.map((r) => ({ storeId: r.storeId, prices: sizes.value.map((o) => ({ optionId: o.id, price: r.sizes![o.id] ?? null })) })) });
+    }
+    // prices per store group (drinks with sizes: the full price of each size)
+    if (canPrice.value && !form.isIngredient) {
+      if (sized.value) {
+        const changed = groupRows.value.filter(groupSizesChanged);
+        if (changed.length) await api.put(`/products/${pid}/size-prices`, { groups: changed.map((g) => ({ groupId: g.groupId, prices: sizes.value.map((o) => ({ optionId: o.id, price: g.sizes![o.id] ?? null })) })) });
+      } else {
+        const changed = groupRows.value.filter(groupChanged);
+        if (changed.length) await api.put(`/store-groups/products/${pid}`, { groups: changed.map((g) => ({ groupId: g.groupId, price: g.price })) });
       }
     }
     // the photo: upload the new one, or remove the uploaded one
@@ -359,13 +365,13 @@ onMounted(async () => {
     <div class="page-head">
       <div>
         <h1>Products</h1>
-        <div class="sub"><b>{{ list.total.value }}</b> products · each store sells its own products at its own price · showing <b>{{ app.currentStore?.code }}</b></div>
+        <div class="sub"><b>{{ list.total.value }}</b> products · each store sells its own products at its store group's price · showing <b>{{ app.currentStore?.code }}</b></div>
       </div>
       <div class="actions">
         <Button v-if="auth.has('products')" label="New ingredient" icon="pi pi-plus" severity="secondary" @click="openNew(true)" />
         <Button v-if="auth.isManager" label="Price history" icon="pi pi-history" severity="secondary" text data-test="hist-open" @click="openHistory()" />
-        <Button v-if="auth.has('products') && schedules.length" :label="pendingSchedules ? `Scheduled prices (${pendingSchedules})` : 'Scheduled prices'" icon="pi pi-calendar-clock" severity="secondary" text data-test="sched-open" @click="loadSchedules(); schedDlg = true" />
-        <Button v-if="auth.has('products') && selected.length" :label="`Change prices (${selected.length})`" icon="pi pi-percentage" severity="secondary" data-test="bulk-open" @click="openBulk" />
+        <Button v-if="auth.has('pricing') && schedules.length" :label="pendingSchedules ? `Scheduled prices (${pendingSchedules})` : 'Scheduled prices'" icon="pi pi-calendar-clock" severity="secondary" text data-test="sched-open" @click="loadSchedules(); schedDlg = true" />
+        <Button v-if="auth.has('pricing') && selected.length" :label="`Change prices (${selected.length})`" icon="pi pi-percentage" severity="secondary" data-test="bulk-open" @click="openBulk" />
         <Button v-if="auth.has('products')" label="New product" icon="pi pi-plus" @click="openNew()" />
       </div>
     </div>
@@ -413,7 +419,7 @@ onMounted(async () => {
         <Column header="Price" class="right">
           <template #body="{ data }">
             <b class="price">{{ money(data.price ?? data.sellPrice, cur) }}</b>
-            <i v-if="data.price && data.price !== data.sellPrice" class="pi pi-tag small muted" v-tooltip="`Store price. Default ${money(data.sellPrice, cur)}`" />
+            <i v-if="data.price && data.price !== data.sellPrice" class="pi pi-tag small muted" v-tooltip="`Store group price. Normal ${money(data.sellPrice, cur)}`" />
           </template>
         </Column>
         <Column header="Margin" class="right"><template #body="{ data }"><span v-if="!isNaN(margin(data))" class="mpill" :class="marginClass(margin(data))">{{ margin(data).toFixed(0) }}%</span><span v-else class="muted">—</span></template></Column>
@@ -465,8 +471,11 @@ onMounted(async () => {
       <div class="form">
         <p class="muted" style="margin: 0">{{ selected.length }} product(s) ticked. Check the preview, then Apply. Tills get the new prices within 5 minutes.</p>
         <div class="field"><label>Where</label>
-          <SelectButton v-model="bulk.scope" :options="[{ l: 'All stores', v: 'ALL' }, { l: `Only ${app.currentStore?.code ?? 'this store'}`, v: 'STORE' }]" option-label="l" option-value="v" :allow-empty="false" />
-          <span class="hint">{{ bulk.scope === 'ALL' ? 'The normal price, every store\'s own price and size prices.' : `Only ${app.currentStore?.name}'s prices (its own price and size prices). Other stores keep theirs.` }}</span>
+          <div class="row" style="gap: 10px; flex-wrap: wrap">
+            <SelectButton v-model="bulk.scope" :options="[{ l: 'All stores', v: 'ALL' }, { l: 'One store group', v: 'GROUP' }]" option-label="l" option-value="v" :allow-empty="false" data-test="bulk-scope" />
+            <Select v-if="bulk.scope === 'GROUP'" v-model="bulk.groupId" :options="groupList" option-label="name" option-value="id" placeholder="Choose the group" data-test="bulk-group" />
+          </div>
+          <span class="hint">{{ bulk.scope === 'ALL' ? 'The normal price and every store group\'s own price and size prices.' : `Only this group's prices (its price and size prices), in all its stores. Other groups keep theirs.` }}</span>
         </div>
         <div class="form-2">
           <div class="field"><label>Change</label>
@@ -492,15 +501,15 @@ onMounted(async () => {
         <div v-if="bulkPreview" class="bulk-prev" data-test="bulk-table">
           <div class="small"><b>{{ bulkPreview.changed }}</b> product(s) will change<span v-if="bulkPreview.skipped"> · {{ bulkPreview.skipped }} skipped</span><span v-if="previewKey !== bulkKey" class="neg"> · settings changed: preview again</span></div>
           <table>
-            <thead><tr><th>Product</th><th>Store</th><th class="r">Now</th><th class="r">New</th></tr></thead>
+            <thead><tr><th>Product</th><th>Store group</th><th class="r">Now</th><th class="r">New</th></tr></thead>
             <tbody>
               <template v-for="r in bulkPreview.rows" :key="r.productId">
                 <tr v-if="r.skipped" class="skip"><td><b>{{ r.name }}</b> <span class="mono small muted">{{ r.sku }}</span></td><td colspan="3" class="muted small">Skipped: {{ r.skipped }}</td></tr>
                 <template v-else>
-                  <tr v-if="r.normal" class="first"><td :rowspan="r.stores.length + 1"><b>{{ r.name }}</b><div class="mono small muted">{{ r.sku }}</div></td><td class="muted small">Normal price</td><td class="r">{{ priceText(r.normal.before) }}</td><td class="r new">{{ priceText(r.normal.after) }}</td></tr>
-                  <tr v-for="(st, j) in r.stores" :key="st.storeId" :class="{ first: !r.normal && j === 0 }">
-                    <td v-if="!r.normal && j === 0" :rowspan="r.stores.length"><b>{{ r.name }}</b><div class="mono small muted">{{ r.sku }}</div></td>
-                    <td class="small">{{ st.code }}</td>
+                  <tr v-if="r.normal" class="first"><td :rowspan="r.groups.length + 1"><b>{{ r.name }}</b><div class="mono small muted">{{ r.sku }}</div></td><td class="muted small">Normal price</td><td class="r">{{ priceText(r.normal.before) }}</td><td class="r new">{{ priceText(r.normal.after) }}</td></tr>
+                  <tr v-for="(st, j) in r.groups" :key="st.groupId" :class="{ first: !r.normal && j === 0 }">
+                    <td v-if="!r.normal && j === 0" :rowspan="r.groups.length"><b>{{ r.name }}</b><div class="mono small muted">{{ r.sku }}</div></td>
+                    <td class="small">{{ st.name }}<span v-if="r.normal && !st.sizes && !st.own" class="muted"> · normal</span></td>
                     <td class="r"><template v-if="st.sizes"><div v-for="z in st.sizes.filter((x: any) => x.before !== null)" :key="z.optionId" class="small">{{ z.name }} {{ priceText(z.before) }}</div></template><template v-else>{{ priceText(st.before) }}</template></td>
                     <td class="r new"><template v-if="st.sizes"><div v-for="z in st.sizes.filter((x: any) => x.before !== null)" :key="z.optionId" class="small">{{ z.name }} <b>{{ priceText(z.after) }}</b></div></template><template v-else>{{ priceText(st.after) }}</template></td>
                   </tr>
@@ -519,7 +528,7 @@ onMounted(async () => {
     <Dialog v-model:visible="dialog" :header="form.id ? 'Edit product' : dupFrom ? `New product: copy of ${dupFrom}` : 'New product'" modal :style="{ width: '640px' }" :breakpoints="{ '720px': '95vw' }">
       <form class="form" @submit.prevent="save">
         <Message v-if="dupFrom && !form.id" severity="info" :closable="false" size="small">
-          Copied from <b>{{ dupFrom }}</b>: check the name, SKU and barcode, then Save. Stores, prices, size prices, options and photo are copied; the recipe is not.
+          Copied from <b>{{ dupFrom }}</b>: check the name, SKU and barcode, then Save. Stores, group prices, size prices, options and photo are copied; the recipe is not.
         </Message>
         <div class="form-2">
           <div class="field"><label>SKU *</label><InputText v-model="form.sku" required /></div>
@@ -533,7 +542,7 @@ onMounted(async () => {
         </div>
         <!-- New product: which stores sell it (later: the "Sold in" switch on the list, per store) -->
         <div v-if="!form.id && storeRows.length > 1" class="field" data-test="sold-in">
-          <label>Sold in stores * <span class="hint">(same selling price in each; a store's own price can be set later)</span></label>
+          <label>Sold in stores * <span class="hint">(at the store group's price, set below)</span></label>
           <div class="store-picks">
             <label v-for="r in storeRows" :key="r.storeId" class="store-pick" :class="{ on: r.sells }">
               <Checkbox v-model="r.sells" binary :input-id="'sold-' + r.storeId" />
@@ -550,21 +559,24 @@ onMounted(async () => {
             <div class="row"><InputNumber v-model="pack.size" placeholder="Pack size" :min="0" fluid /><InputNumber v-model="pack.price" placeholder="Pack price" :min="0" :min-fraction-digits="2" fluid /></div>
           </div>
         </div>
-        <!-- Drinks with sizes: the full price of each size in the store chosen at the top -->
-        <div v-if="sized && hereRow" class="field">
-          <label>Size prices in {{ app.currentStore?.code }} {{ app.currentStore?.name }} <span class="hint">(full price; empty = not offered)</span></label>
-          <div class="size-fields">
-            <div v-for="o in sizes" :key="o.id" class="size-f">
-              <span class="size-h">{{ o.name }}</span>
-              <InputNumber v-model="hereRow.sizes![o.id]" placeholder="—" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" fluid />
-            </div>
+        <!-- Prices per store group: empty = the normal selling price. Drinks with sizes: the full price of each size. -->
+        <div v-if="canPrice && !form.isIngredient && (groupRows.length || loadingStores)" class="field" data-test="group-prices">
+          <label>Price by store group <span class="hint">({{ sized ? 'full price of each size; empty = not offered' : 'empty = the selling price above' }})</span></label>
+          <div class="gp">
+            <table>
+              <thead><tr><th>Group</th><th v-if="!sized" class="r">Price</th><th v-for="o in (sized ? sizes : [])" :key="o.id" class="r">{{ o.name }}</th></tr></thead>
+              <tbody>
+                <tr v-if="sized" class="normal"><td class="muted">Normal <span class="small">(no group)</span></td><td v-for="o in sizes" :key="o.id" class="r muted">{{ normalSizes[o.id] != null ? money(normalSizes[o.id]!, cur) : '—' }}</td></tr>
+                <tr v-for="g in groupRows" :key="g.groupId" :class="{ here: g === hereGroup }" data-test="group-price-row">
+                  <td><b>{{ g.name }}</b> <span class="small muted">{{ g.stores }} store(s)</span><Tag v-if="g === hereGroup" :value="app.currentStore?.code" severity="info" class="here-tag" /></td>
+                  <td v-if="!sized" class="r"><InputNumber v-model="g.price" :placeholder="money(form.sellPrice || 0, cur)" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :input-id="'gp-' + g.groupId" /></td>
+                  <td v-for="o in (sized ? sizes : [])" :key="o.id" class="r"><InputNumber v-model="g.sizes![o.id]" placeholder="—" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" /></td>
+                </tr>
+              </tbody>
+            </table>
           </div>
+          <RouterLink to="/store-groups" class="small">Manage store groups</RouterLink>
         </div>
-        <!-- No sizes: the Selling price above is the price; a store's own price (e.g. from BROWN) can be removed -->
-        <p v-if="!sized && !form.isIngredient && hereRow && hereRow.price !== null" class="own-price">
-          {{ app.currentStore?.code }} sells it at its own price <b>{{ money(hereRow.price, cur) }}</b>.
-          <Button label="Use the selling price" size="small" text @click="hereRow.price = null" />
-        </p>
         <div class="field"><label>Description</label><Textarea v-model="form.description" rows="2" auto-resize /></div>
         <div v-if="!form.isIngredient" class="field">
           <label>Drink options <span class="hint">(customer chooses at the POS, in this order)</span></label>
@@ -616,6 +628,15 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.gp { border: 1px solid var(--border); border-radius: 10px; overflow: auto; }
+.gp table { width: 100%; border-collapse: collapse; }
+.gp th { text-align: left; font-size: 13px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--p-primary-color) 6%, var(--surface)); }
+.gp th.r, .gp td.r { text-align: right; }
+.gp td { padding: 5px 10px; border-bottom: 1px solid var(--border); }
+.gp tr:last-child td { border-bottom: 0; }
+.gp tr.here td { background: color-mix(in srgb, var(--p-primary-color) 7%, transparent); }
+.gp :deep(.gp-in) { width: 96px; text-align: right; }
+.here-tag { margin-left: 6px; }
 .sched { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; display: grid; gap: 3px; }
 .sched.cancelled, .sched.done { opacity: .75; }
 .sched.failed { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
