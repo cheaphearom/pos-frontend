@@ -11,7 +11,7 @@ import { useNotify } from '@/composables/useNotify';
 import { usePagedList } from '@/composables/usePagedList';
 import { useApp } from '@/stores/app';
 import { useAuth } from '@/stores/auth';
-import { dateTime, humanize, money, qty } from '@/utils/format';
+import { dateTime, humanize, money, orderTypeLabel, qty } from '@/utils/format';
 import { optionsText } from '@/utils/modifiers';
 import { formatKhr } from '@shared/cash';
 
@@ -146,7 +146,7 @@ onMounted(() => {
         <div class="r-head">
           <b>{{ sale.store.name }}</b>
           <div class="small muted">{{ sale.store.address }}<br />{{ sale.store.phone }}</div>
-          <div v-if="sale.queueNo" class="small mt"><b>Order {{ sale.queueNo }}</b> · {{ sale.orderType === 'DINE_IN' ? 'Dine-in' + (sale.tableNo ? ' table ' + sale.tableNo : '') : humanize(sale.orderType) }} · {{ humanize(sale.kitchenStatus) }}</div>
+          <div v-if="sale.queueNo" class="small mt"><b>Order {{ sale.queueNo }}</b> · {{ orderTypeLabel(sale.orderType, sale.tableNo) }} · {{ humanize(sale.kitchenStatus) }}</div>
           <div class="small mt">Receipt <span class="mono">{{ sale.receiptNo }}</span> · {{ dateTime(sale.createdAt) }}</div>
           <div v-if="sale.offlineNo" class="small off-no">Made offline · till receipt <span class="mono">{{ sale.offlineNo }}</span></div>
           <div class="small">Cashier: {{ sale.cashier?.fullName ?? sale.channel }}</div>

@@ -40,7 +40,7 @@ import { uuid } from '@/pos/uuid';
 import { displayChannel, openDisplayWindow, slidesKey, type DisplayState, type PaymentProgress } from '@/pos/display';
 import { useApp } from '@/stores/app';
 import { useAuth } from '@/stores/auth';
-import { cardShort, dateTime, humanize, money, qty } from '@/utils/format';
+import { cardShort, dateTime, humanize, money, orderTypeLabel, qty } from '@/utils/format';
 
 const app = useApp();
 const auth = useAuth();
@@ -244,13 +244,17 @@ const touch = useTouchKeyboard();
 const tableDlg = ref(false);
 const tableText = ref('');
 const tableInput = ref<HTMLInputElement | null>(null);
+/** Which button opened the number pad: a dine-in table, or a takeaway number (both optional) */
+const tableFor = ref<'DINE_IN' | 'TAKEAWAY'>('DINE_IN');
+/** Takeaway and dine-in both ask for a number at once (tap again to change it; "No number" skips it). */
 function setTakeaway() {
-  cart.orderType = 'TAKEAWAY';
-  cart.tableNo = '';
-  focusSearch();
+  tableFor.value = 'TAKEAWAY';
+  tableText.value = cart.orderType === 'TAKEAWAY' ? cart.tableNo ?? '' : '';
+  tableDlg.value = true;
+  nextTick(() => tableInput.value?.focus());
 }
-/** Dine-in asks for the table at once (tap again to change it). */
 function openTable() {
+  tableFor.value = 'DINE_IN';
   tableText.value = cart.orderType === 'DINE_IN' ? cart.tableNo ?? '' : '';
   tableDlg.value = true;
   nextTick(() => tableInput.value?.focus());
@@ -262,7 +266,7 @@ function tableKey(k: string) {
   tableInput.value?.focus();
 }
 function confirmTable() {
-  cart.orderType = 'DINE_IN';
+  cart.orderType = tableFor.value;
   cart.tableNo = tableText.value.trim();
   tableDlg.value = false;
 }
@@ -475,9 +479,147 @@ function hold() {
   notify.success('Sale on hold', 'Recall it from "Held"');
 }
 const heldDlg = ref(false);
-function deleteHeld(i: number) {
-  const h = held.value[i];
-  if (h && confirm(`Delete this held sale (${h.lines.length} item(s))? It cannot be recalled afterwards.`)) held.value.splice(i, 1);
+/** Held list tabs: all, dine-in, takeaway (online pickups count as takeaway) */
+const heldTab = ref<'ALL' | 'DINE_IN' | 'TAKEAWAY'>('ALL');
+const heldType = (h: Cart): 'DINE_IN' | 'TAKEAWAY' => (h.orderType === 'DINE_IN' ? 'DINE_IN' : 'TAKEAWAY');
+const heldTabs = computed(() => [
+  { v: 'ALL', l: `All (${held.value.length})` },
+  { v: 'DINE_IN', l: `Dine-in (${held.value.filter((h) => heldType(h) === 'DINE_IN').length})` },
+  { v: 'TAKEAWAY', l: `Takeaway (${held.value.filter((h) => heldType(h) === 'TAKEAWAY').length})` },
+]);
+const heldLabel = (h: Cart) => (h.orderType === 'PICKUP' ? 'Pickup' : orderTypeLabel(h.orderType ?? 'TAKEAWAY', h.tableNo));
+/** One held bill opened in full ("Detail") */
+const heldDetail = ref<string | null>(null);
+const heldIndex = (ref: string | null) => held.value.findIndex((h) => h.clientRef === ref);
+
+// Transfer: move a held bill to another table / number, or merge it into another held bill
+const transferDlg = ref(false);
+const transfer = reactive({ ref: '' as string, type: 'DINE_IN' as 'DINE_IN' | 'TAKEAWAY', no: '' });
+const transferFrom = computed(() => held.value.find((h) => h.clientRef === transfer.ref) ?? null);
+/** A bill can be merged away only when it carries nothing but items (member, coupon, discount… stay with one bill). */
+const mergeBlock = computed(() => {
+  const h = transferFrom.value;
+  if (!h) return '';
+  if (h.onlineOrderId) return 'an online order';
+  if (h.customer || h.wallet) return 'a member';
+  if (h.coupon || h.voucher) return 'a coupon or voucher';
+  if (h.discount || h.discountPercent || h.approval) return 'a sale discount';
+  if (h.redeemPoints) return 'points';
+  return '';
+});
+const mergeTargets = computed(() => heldView.value.filter((x) => x.h.clientRef !== transfer.ref));
+function openTransfer(ref: string) {
+  const h = held.value.find((x) => x.clientRef === ref);
+  if (!h) return;
+  Object.assign(transfer, { ref, type: heldType(h), no: h.tableNo ?? '' });
+  transferDlg.value = true;
+}
+function moveHeld() {
+  const h = transferFrom.value;
+  if (!h) return;
+  const no = transfer.no.trim();
+  const before = heldLabel(h);
+  h.orderType = h.orderType === 'PICKUP' && transfer.type === 'TAKEAWAY' ? 'PICKUP' : transfer.type;
+  h.tableNo = no;
+  transferDlg.value = false;
+  notify.success('Bill moved', `${before} → ${heldLabel(h)}`);
+}
+function mergeHeld(targetRef: string) {
+  const from = transferFrom.value;
+  const to = held.value.find((x) => x.clientRef === targetRef);
+  if (!from || !to || mergeBlock.value) return;
+  if (!confirm(`Add the ${from.lines.length} line(s) of ${heldLabel(from)} to ${heldLabel(to)}? They become one bill.`)) return;
+  to.lines.push(...JSON.parse(JSON.stringify(from.lines)));
+  if (from.note) to.note = [to.note, from.note].filter(Boolean).join(' · ').slice(0, 500);
+  held.value.splice(heldIndex(from.clientRef), 1);
+  transferDlg.value = false;
+  if (heldDetail.value === from.clientRef) heldDetail.value = null;
+  notify.success('Bills merged', `Now one bill: ${heldLabel(to)}`);
+}
+
+// Void an unpaid held bill: reason + manager PIN, recorded on the server
+const voidHeldDlg = ref(false);
+const voidHeldApprDlg = ref(false);
+const voidHeldRef = ref<string | null>(null);
+const voidHeldReason = ref('');
+const voidHeldItem = computed(() => heldView.value.find((x) => x.h.clientRef === voidHeldRef.value) ?? null);
+const voidHeldTotal = computed(() => Math.round((voidHeldItem.value?.sum?.total ?? 0) * 100) / 100);
+function openVoidHeld(ref: string) {
+  if (!online.value) return notify.error('Voiding a held bill needs the internet, so it can be recorded. Try again when online.');
+  voidHeldRef.value = ref;
+  voidHeldReason.value = '';
+  voidHeldDlg.value = true;
+}
+function askVoidHeldPin() {
+  if (voidHeldReason.value.trim().length < 3) return notify.error('Write why this bill is voided');
+  voidHeldDlg.value = false;
+  voidHeldApprDlg.value = true;
+}
+async function doVoidHeld(approvalId: string) {
+  const x = voidHeldItem.value;
+  if (!x) return;
+  try {
+    await api.post('/tills/void-held', {
+      storeId: app.currentStoreId, clientRef: x.h.clientRef, orderType: x.h.orderType ?? 'TAKEAWAY', tableNo: x.h.tableNo || undefined,
+      items: Math.ceil(x.qty), total: voidHeldTotal.value, reason: voidHeldReason.value.trim(), approvalId,
+    });
+    const i = heldIndex(x.h.clientRef);
+    if (i >= 0) held.value.splice(i, 1);
+    if (heldDetail.value === x.h.clientRef) heldDetail.value = null;
+    notify.success('Held bill voided', `${heldLabel(x.h)} · recorded with the manager's approval`);
+  } catch (e) { notify.error(e); }
+}
+
+// Split the cart: some items into a new held bill, or pay in equal parts
+const splitDlg = ref(false);
+const splitMode = ref<'ITEMS' | 'EQUAL'>('ITEMS');
+const splitMove = ref<number[]>([]);
+const splitPeople = ref(2);
+/** Equal split chosen: the payment window asks for N equal parts */
+const payParts = ref<number | null>(null);
+const SPLIT_MODES = [{ v: 'ITEMS', l: 'By items' }, { v: 'EQUAL', l: 'Equally' }];
+/** Whole units move one at a time; a weighed amount (0.35 kg) moves as a whole. */
+const splitStep = (l: Line) => (Number.isInteger(l.quantity) ? 1 : l.quantity);
+function openSplit() {
+  if (!cart.lines.length) return;
+  if (cart.onlineOrderId) return notify.error('An online order cannot be split; it was ordered as one.');
+  splitMove.value = cart.lines.map(() => 0);
+  splitMode.value = 'ITEMS';
+  splitPeople.value = 2;
+  splitDlg.value = true;
+}
+function splitAdd(i: number, d: number) {
+  const l = cart.lines[i];
+  splitMove.value[i] = round3(Math.min(l.quantity, Math.max(0, (splitMove.value[i] ?? 0) + d * splitStep(l))));
+}
+const splitMovedQty = computed(() => splitMove.value.reduce((a, b) => a + (b || 0), 0));
+const splitAll = computed(() => cart.lines.every((l, i) => (splitMove.value[i] ?? 0) >= l.quantity));
+function doSplitItems() {
+  if (!splitMovedQty.value || splitAll.value) return;
+  const moved: Line[] = [];
+  cart.lines.forEach((l, i) => {
+    const q = splitMove.value[i] ?? 0;
+    if (!q) return;
+    const share = l.discount ? Math.round((l.discount * q / l.quantity) * 100) / 100 : 0;
+    moved.push({ ...JSON.parse(JSON.stringify(l)), quantity: q, discount: share });
+    l.discount = Math.round(((l.discount || 0) - share) * 100) / 100;
+    l.quantity = round3(l.quantity - q);
+  });
+  cart.lines = cart.lines.filter((l) => l.quantity > 0);
+  const from = heldLabel(cart);
+  held.value.push({
+    ...newCart(), orderType: cart.orderType === 'PICKUP' ? 'TAKEAWAY' : cart.orderType, tableNo: cart.tableNo, lines: moved,
+    note: `Split from ${from}`, heldAt: new Date().toISOString(), heldBy: auth.user?.fullName ?? null,
+  });
+  splitDlg.value = false;
+  notify.success('Bill split', 'The items you chose are on hold as a new bill. Take payment for this one, then recall the other from "Held".');
+  focusSearch();
+}
+function doSplitEqual() {
+  if (splitPeople.value < 2) return;
+  payParts.value = splitPeople.value;
+  splitDlg.value = false;
+  openPay();
 }
 /** Totals of a held cart, worked out like the cart itself (today's promotions, discounts, coupon, tax, points). */
 function cartSummary(c: Cart) {
@@ -502,7 +644,9 @@ function recall(i: number) {
   if (cart.lines.length) hold();
   Object.assign(cart, newCart(), held.value.splice(i, 1)[0]);
   heldDlg.value = false;
+  heldDetail.value = null;
 }
+const recallRef = (ref: string) => { const i = heldIndex(ref); if (i >= 0) recall(i); };
 
 // ───────────── Shift ─────────────
 const shift = ref<any>(readJson(`pos.shift:${app.currentStoreId}`, null));
@@ -516,7 +660,7 @@ const shiftPadValue = computed<number | null>({
   set: (v) => (shiftField.value === 'usd' ? (openingCash.value = v ?? 0) : (openingKhr.value = v ?? 0)),
 });
 /** A popup is open: keyboard shortcuts pause, and the big keyboard under the products hides (popups have their own pad). */
-const anyDialogOpen = computed(() => discardDlg.value || discardApprDlg.value || tableDlg.value || onlineDlg.value || optDlg.value || payment.value || receiptDlg.value || custDlg.value || discDlg.value || lineDlg.value || shiftDlg.value || heldDlg.value || queueDlg.value || cashDlg.value || xDlg.value || cashApprDlg.value || approvalDlg.value || printersDlg.value || sellDlg.value || actDlg.value || topDlg.value || closeDlg.value);
+const anyDialogOpen = computed(() => discardDlg.value || discardApprDlg.value || tableDlg.value || onlineDlg.value || optDlg.value || payment.value || receiptDlg.value || custDlg.value || discDlg.value || lineDlg.value || shiftDlg.value || heldDlg.value || !!heldDetail.value || transferDlg.value || voidHeldDlg.value || voidHeldApprDlg.value || splitDlg.value || queueDlg.value || cashDlg.value || xDlg.value || cashApprDlg.value || approvalDlg.value || printersDlg.value || sellDlg.value || actDlg.value || topDlg.value || closeDlg.value);
 // Line edit on a touchscreen: the pad fills the box chosen (quantity or discount)
 const lineField = ref<'qty' | 'disc'>('qty');
 const linePadValue = computed<number | null>({
@@ -550,6 +694,7 @@ async function openShift() {
 
 // ───────────── Pay & complete ─────────────
 const payment = ref(false);
+watch(payment, (v) => { if (!v) payParts.value = null; });
 const paying = ref(false);
 const receipt = ref<any>(null);
 const receiptDlg = ref(false);
@@ -579,7 +724,7 @@ async function complete(payments: PayLine[], changeIn: ChangeMode = 'MIXED') {
       productId: l.productId, quantity: l.quantity, discount: l.discount || undefined,
       modifiers: l.modifiers?.length ? l.modifiers.map((o) => o.id) : undefined, note: l.note || undefined,
     })),
-    ...(store.value?.hasKitchen && { orderType: cart.orderType ?? 'TAKEAWAY', tableNo: cart.orderType === 'DINE_IN' && cart.tableNo ? cart.tableNo : undefined }),
+    ...(store.value?.hasKitchen && { orderType: cart.orderType ?? 'TAKEAWAY', tableNo: (cart.orderType === 'DINE_IN' || cart.orderType === 'TAKEAWAY') && cart.tableNo ? cart.tableNo : undefined }),
     onlineOrderId: cart.onlineOrderId || undefined,
     payments,
     customerId: cart.customer?.id,
@@ -589,7 +734,7 @@ async function complete(payments: PayLine[], changeIn: ChangeMode = 'MIXED') {
     discountPercent: cart.discountPercent || undefined,
     approvalId: needsDiscountPin.value ? cart.approval?.id : undefined,
     changeIn: khrRate.value ? changeIn : undefined,
-    note: cart.note || undefined,
+    note: [cart.note, payParts.value ? `Split equally · ${payParts.value} people` : ''].filter(Boolean).join(' · ').slice(0, 500) || undefined,
   };
   try {
     let sale: any;
@@ -1191,8 +1336,9 @@ async function logout() {
         <div v-if="store?.hasKitchen" class="otype">
           <div v-if="cart.orderType === 'PICKUP'" class="ot-pickup"><i class="pi pi-globe" /> Pickup · online order</div>
           <template v-else>
-            <button type="button" class="ot-btn" :class="{ on: cart.orderType !== 'DINE_IN' }" :aria-pressed="cart.orderType !== 'DINE_IN'" @click="setTakeaway">
+            <button type="button" class="ot-btn" :class="{ on: cart.orderType !== 'DINE_IN' }" :aria-pressed="cart.orderType !== 'DINE_IN'" data-test="ot-takeaway" @click="setTakeaway">
               <i class="pi pi-shopping-bag" /><span>Takeaway</span>
+              <b v-if="cart.orderType === 'TAKEAWAY' && cart.tableNo" class="ot-table">#{{ cart.tableNo }}</b>
             </button>
             <button type="button" class="ot-btn" :class="{ on: cart.orderType === 'DINE_IN' }" :aria-pressed="cart.orderType === 'DINE_IN'" @click="openTable">
               <i class="pi pi-users" /><span>Dine-in</span>
@@ -1267,6 +1413,7 @@ async function logout() {
             <Button icon="pi pi-percentage" label="Discount" severity="secondary" outlined :disabled="!cart.lines.length" @click="openDiscount" />
             <Button icon="pi pi-pause" label="Hold" severity="secondary" outlined :disabled="!cart.lines.length" @click="hold" />
             <Button icon="pi pi-inbox" :label="`Held (${held.length})`" severity="secondary" outlined :disabled="!held.length" @click="heldDlg = true" />
+            <Button icon="pi pi-clone" label="Split" severity="secondary" outlined :disabled="!cart.lines.length" data-test="split-btn" @click="openSplit" />
             <Button icon="pi pi-trash" label="Clear" severity="danger" outlined :disabled="!cart.lines.length" @click="clearCart" />
           </div>
           <Button class="pay-btn" :label="`Pay ${m(amountDue)}`" icon="pi pi-wallet" size="large" :disabled="!cart.lines.length || !!priced.error" @click="openPay">
@@ -1277,7 +1424,7 @@ async function logout() {
     </div>
 
     <PosOptions v-model:visible="optDlg" :product="optProduct" :groups="optGroupsFor" :currency="cur" @add="onOptionsChosen" />
-    <PosPayment v-model:visible="payment" :amount-due="amountDue" :currency="cur" :busy="paying" :store-id="app.currentStoreId!" :khqr-enabled="!!(store as any)?.khqrAccountId" :wallet-card="cart.wallet" :voucher="cart.voucher" :khr-rate="khrRate" @pay="complete" @progress="payProgress = $event" />
+    <PosPayment v-model:visible="payment" :parts="payParts" :amount-due="amountDue" :currency="cur" :busy="paying" :store-id="app.currentStoreId!" :khqr-enabled="!!(store as any)?.khqrAccountId" :wallet-card="cart.wallet" :voucher="cart.voucher" :khr-rate="khrRate" @pay="complete" @progress="payProgress = $event" />
 
     <!-- Receipt after sale -->
     <Dialog v-model:visible="receiptDlg" header="Sale complete" modal :style="{ width: '420px' }" :breakpoints="{ '480px': '100vw' }" @hide="focusSearch">
@@ -1463,9 +1610,9 @@ async function logout() {
     </Dialog>
 
     <!-- Held sales -->
-    <Dialog v-model:visible="tableDlg" header="Dine-in · table number" modal :style="{ width: '400px' }" :breakpoints="{ '440px': '96vw' }" @hide="focusSearch">
+    <Dialog v-model:visible="tableDlg" :header="tableFor === 'DINE_IN' ? 'Dine-in · table number' : 'Takeaway · number'" modal :style="{ width: '400px' }" :breakpoints="{ '440px': '96vw' }" @hide="focusSearch">
       <form class="table-pad" @submit.prevent="confirmTable">
-        <label for="table-no" class="small muted">Table number</label>
+        <label for="table-no" class="small muted">{{ tableFor === 'DINE_IN' ? 'Table number' : 'Takeaway number (tag or buzzer)' }}</label>
         <input id="table-no" ref="tableInput" v-model="tableText" class="table-input" maxlength="20" autocomplete="off"
           :inputmode="touch ? 'none' : 'numeric'" placeholder="–" aria-describedby="table-hint" />
         <span id="table-hint" class="small muted">Tap the numbers, or type with the keyboard.</span>
@@ -1476,16 +1623,37 @@ async function logout() {
           <button type="button" class="tkey muted-key" aria-label="Clear" @click="tableKey('clear')">C</button>
         </div>
         <div class="row table-actions">
-          <Button label="No table" severity="secondary" outlined @click="tableText = ''; confirmTable()" />
-          <Button type="submit" :label="tableText.trim() ? `OK · Table ${tableText.trim()}` : 'OK'" icon="pi pi-check" class="table-ok" />
+          <Button :label="tableFor === 'DINE_IN' ? 'No table' : 'No number'" severity="secondary" outlined @click="tableText = ''; confirmTable()" />
+          <Button type="submit" :label="tableText.trim() ? `OK · ${tableFor === 'DINE_IN' ? 'Table ' : '#'}${tableText.trim()}` : 'OK'" icon="pi pi-check" class="table-ok" />
         </div>
       </form>
     </Dialog>
 
-    <Dialog v-model:visible="heldDlg" :header="`Held sales (${held.length})`" modal class="list-dlg" :style="{ width: '960px' }" :breakpoints="{ '1000px': '96vw' }">
-      <div v-if="!held.length" class="muted c" style="padding: 24px">No held sales. Use Hold to park a sale and serve the next customer.</div>
-      <p v-else-if="cart.lines.length" class="small muted" style="margin: 0 0 10px">Recall puts the sale now in the cart on hold first.</p>
-      <div v-for="{ h, i, sum, qty: n } in heldView" :key="h.clientRef" class="lcard" data-test="held-card">
+    <Dialog v-model:visible="heldDlg" :header="`Held bills (${held.length})`" modal class="list-dlg" :style="{ width: '860px' }" :breakpoints="{ '900px': '96vw' }">
+      <div v-if="!held.length" class="muted c" style="padding: 24px">No held bills. Use Hold to park a sale and serve the next customer.</div>
+      <template v-else>
+        <SelectButton v-model="heldTab" :options="heldTabs" option-label="l" option-value="v" :allow-empty="false" class="held-tabs" data-test="held-tabs" />
+        <p v-if="cart.lines.length" class="small muted" style="margin: 8px 0 0">Recall puts the sale now in the cart on hold first.</p>
+        <div class="hlist">
+          <div v-for="{ h, i, sum, qty: n } in heldView.filter((x) => heldTab === 'ALL' || heldType(x.h) === heldTab)" :key="h.clientRef" class="hrow" data-test="held-card">
+            <span class="lpill" :class="heldType(h) === 'DINE_IN' ? 'dine' : 'take'"><i :class="heldType(h) === 'DINE_IN' ? 'pi pi-users' : 'pi pi-shopping-bag'" /> {{ heldLabel(h) }}</span>
+            <div class="hwho">
+              <b>{{ h.customer ? h.customer.name : 'Walk-in' }}</b>
+              <span class="small muted">{{ qty(n) }} item(s) · {{ hhmm(h.heldAt ?? h.startedAt) }} · {{ ago(h.heldAt ?? h.startedAt) }}</span>
+            </div>
+            <b class="htot num">{{ sum ? m(sum.total) : '—' }}</b>
+            <div class="hact">
+              <Button label="Detail" icon="pi pi-list" text size="small" severity="secondary" @click="heldDetail = h.clientRef" />
+              <Button label="Recall" icon="pi pi-replay" size="small" @click="recall(i)" />
+            </div>
+          </div>
+          <div v-if="!heldView.some((x) => heldTab === 'ALL' || heldType(x.h) === heldTab)" class="muted c small" style="padding: 16px">No held bills of this type.</div>
+        </div>
+      </template>
+    </Dialog>
+
+    <Dialog :visible="!!heldDetail" header="Held bill" modal class="list-dlg" :style="{ width: '760px' }" :breakpoints="{ '800px': '96vw' }" @update:visible="(v) => { if (!v) heldDetail = null; }">
+      <div v-for="{ h, i, sum, qty: n } in heldView.filter((x) => x.h.clientRef === heldDetail)" :key="h.clientRef" class="lcard" data-test="held-detail">
         <div class="lhead">
           <div class="lwho">
             <b class="lname">{{ h.customer ? h.customer.name : 'Walk-in customer' }}</b>
@@ -1494,7 +1662,7 @@ async function logout() {
           </div>
           <div class="ltags">
             <span class="lpill" :class="h.orderType === 'DINE_IN' ? 'dine' : 'take'"><i :class="h.orderType === 'DINE_IN' ? 'pi pi-users' : 'pi pi-shopping-bag'" />
-              {{ h.orderType === 'DINE_IN' ? `Dine-in${h.tableNo ? ' · Table ' + h.tableNo : ''}` : h.orderType === 'PICKUP' ? 'Pickup' : 'Takeaway' }}</span>
+              {{ heldLabel(h) }}</span>
             <Tag v-if="h.onlineOrderId" value="Online order" severity="info" />
           </div>
           <div class="small muted lmeta">
@@ -1529,10 +1697,92 @@ async function logout() {
           </div>
           <div class="lbig">Total <b>{{ sum ? m(sum.total) : '—' }}</b></div>
           <div class="row lact">
-            <Button label="Delete" icon="pi pi-trash" text severity="danger" @click="deleteHeld(i)" />
+            <Button label="Void" icon="pi pi-ban" text severity="danger" @click="openVoidHeld(h.clientRef)" />
+            <Button label="Transfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" outlined @click="openTransfer(h.clientRef)" />
             <Button label="Recall" icon="pi pi-replay" @click="recall(i)" />
           </div>
         </div>
+      </div>
+    </Dialog>
+
+    <!-- Transfer a held bill -->
+    <Dialog v-model:visible="transferDlg" header="Transfer bill" modal :style="{ width: '480px' }" :breakpoints="{ '520px': '96vw' }">
+      <div v-if="transferFrom" class="form">
+        <p class="small muted" style="margin: 0">From <b>{{ heldLabel(transferFrom) }}</b> · {{ transferFrom.lines.length }} line(s)</p>
+        <h4 class="tr-h">Move to another table or number</h4>
+        <form class="row" style="gap: 8px; align-items: flex-end; flex-wrap: wrap" @submit.prevent="moveHeld">
+          <SelectButton v-model="transfer.type" :options="[{ v: 'DINE_IN', l: 'Dine-in' }, { v: 'TAKEAWAY', l: 'Takeaway' }]" option-label="l" option-value="v" :allow-empty="false" />
+          <div class="field" style="flex: 1; min-width: 110px"><label for="tr-no">{{ transfer.type === 'DINE_IN' ? 'Table' : 'Number' }}</label>
+            <InputText id="tr-no" v-model="transfer.no" maxlength="20" inputmode="numeric" autocomplete="off" placeholder="–" data-test="transfer-no" /></div>
+          <Button type="submit" label="Move" icon="pi pi-arrow-right" data-test="transfer-move" />
+        </form>
+        <h4 class="tr-h">Or merge into another held bill</h4>
+        <Message v-if="mergeBlock" severity="info" :closable="false" size="small">This bill has {{ mergeBlock }}, so it cannot be merged. Merge the other bill into this one instead.</Message>
+        <div v-else-if="!mergeTargets.length" class="small muted">No other held bills.</div>
+        <div v-else class="hlist">
+          <button v-for="x in mergeTargets" :key="x.h.clientRef" type="button" class="hrow hpick" data-test="merge-target" @click="mergeHeld(x.h.clientRef)">
+            <span class="lpill" :class="heldType(x.h) === 'DINE_IN' ? 'dine' : 'take'">{{ heldLabel(x.h) }}</span>
+            <span class="hwho small muted">{{ x.h.customer ? x.h.customer.name : 'Walk-in' }} · {{ qty(x.qty) }} item(s)</span>
+            <b class="htot num">{{ x.sum ? m(x.sum.total) : '—' }}</b>
+          </button>
+        </div>
+      </div>
+    </Dialog>
+
+    <!-- Void a held bill -->
+    <Dialog v-model:visible="voidHeldDlg" header="Void held bill" modal :style="{ width: '420px' }" :breakpoints="{ '480px': '96vw' }">
+      <form v-if="voidHeldItem" class="form" @submit.prevent="askVoidHeldPin">
+        <Message severity="warn" :closable="false" size="small">
+          {{ heldLabel(voidHeldItem.h) }} · {{ qty(voidHeldItem.qty) }} item(s) · {{ m(voidHeldTotal) }} will be removed. A manager must approve, and the void is recorded.
+        </Message>
+        <div class="field"><label for="void-held-reason">Why?</label>
+          <InputText id="void-held-reason" v-model="voidHeldReason" maxlength="200" autofocus placeholder="e.g. customer left, wrong order" /></div>
+        <div class="row" style="justify-content: flex-end">
+          <Button label="Cancel" text severity="secondary" @click="voidHeldDlg = false" />
+          <Button type="submit" label="Manager PIN" icon="pi pi-lock" severity="danger" />
+        </div>
+      </form>
+    </Dialog>
+    <ManagerApproval v-model:visible="voidHeldApprDlg" :store-id="app.currentStoreId" action="VOID_HELD" :amount="voidHeldTotal || undefined" :reason="voidHeldReason"
+      :message="`Void held bill ${voidHeldItem ? heldLabel(voidHeldItem.h) : ''} (${m(voidHeldTotal)}): ${voidHeldReason}`" @approved="(a) => doVoidHeld(a.approvalId)" />
+
+    <!-- Split the bill -->
+    <Dialog v-model:visible="splitDlg" header="Split bill" modal :style="{ width: '560px' }" :breakpoints="{ '600px': '96vw' }">
+      <div class="form">
+        <SelectButton v-model="splitMode" :options="SPLIT_MODES" option-label="l" option-value="v" :allow-empty="false" data-test="split-mode" />
+        <template v-if="splitMode === 'ITEMS'">
+          <p class="small muted" style="margin: 0">Choose what moves to a <b>new bill</b>. The new bill goes on hold; pay this one first, then recall the other.</p>
+          <div class="hlist">
+            <div v-for="(l, i) in cart.lines" :key="i" class="hrow split-row">
+              <div class="hwho"><b>{{ localName(l) }}</b><span v-if="l.modifiers?.length" class="small muted">{{ optionsText(l.modifiers, true) }}</span>
+                <span class="small muted">{{ qty(l.quantity) }} on this bill</span></div>
+              <div class="split-step">
+                <Button icon="pi pi-minus" text rounded size="small" :disabled="!splitMove[i]" aria-label="Less" @click="splitAdd(i, -1)" />
+                <b class="num" data-test="split-qty">{{ qty(splitMove[i] ?? 0) }}</b>
+                <Button icon="pi pi-plus" text rounded size="small" :disabled="(splitMove[i] ?? 0) >= l.quantity" aria-label="More" data-test="split-more" @click="splitAdd(i, 1)" />
+              </div>
+            </div>
+          </div>
+          <small v-if="splitAll" class="neg">Leave at least one item on this bill.</small>
+          <small v-if="cart.customer || cart.coupon || cart.discount || cart.discountPercent || cart.redeemPoints" class="muted">Member, coupon, points and sale discount stay on this bill.</small>
+          <div class="row" style="justify-content: flex-end">
+            <Button label="Cancel" text severity="secondary" @click="splitDlg = false" />
+            <Button :label="`Move ${qty(splitMovedQty)} item(s) to a new bill`" icon="pi pi-clone" :disabled="!splitMovedQty || splitAll" data-test="split-items" @click="doSplitItems" />
+          </div>
+        </template>
+        <template v-else>
+          <p class="small muted" style="margin: 0">Each person pays an equal part of {{ m(amountDue) }}, with any method. One receipt lists every payment.</p>
+          <div class="row split-eq">
+            <Button icon="pi pi-minus" severity="secondary" outlined :disabled="splitPeople <= 2" aria-label="Fewer people" @click="splitPeople--" />
+            <div class="c"><b class="num big-n" data-test="split-people">{{ splitPeople }}</b><div class="small muted">people</div></div>
+            <Button icon="pi pi-plus" severity="secondary" outlined :disabled="splitPeople >= 20" aria-label="More people" @click="splitPeople++" />
+            <div class="c" style="margin-left: auto"><b class="num">{{ m(Math.floor(amountDue * 100 / splitPeople) / 100) }}</b><div class="small muted">each (about)</div></div>
+          </div>
+          <div class="row" style="justify-content: flex-end">
+            <Button label="Cancel" text severity="secondary" @click="splitDlg = false" />
+            <Button :label="`Pay in ${splitPeople} parts`" icon="pi pi-wallet" data-test="split-equal" @click="doSplitEqual" />
+          </div>
+        </template>
       </div>
     </Dialog>
 
@@ -1794,7 +2044,7 @@ async function logout() {
 .sum { border-top: 1px solid var(--border); padding: 12px 14px 10px; display: grid; gap: 6px; background: var(--surface); box-shadow: 0 -4px 12px rgba(15, 23, 42, .04); }
 .r { display: flex; justify-content: space-between; align-items: center; }
 .r.total { font-size: 26px; font-weight: 800; margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--border); }
-.actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
+.actions { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 6px; }
 .actions :deep(.p-button) { padding: 8px 4px; font-size: 12.5px; flex-direction: column; gap: 3px; }
 .actions :deep(.p-button-icon) { margin: 0; font-size: 15px; }
 .pay-btn { width: 100%; font-size: 21px; font-weight: 800; padding: 18px; margin-top: 4px; border-radius: 14px; box-shadow: 0 6px 16px color-mix(in srgb, var(--p-primary-color) 35%, transparent); }
@@ -1815,6 +2065,22 @@ kbd { font: inherit; font-size: 11px; font-weight: 700; border: 1px solid var(--
 .lname { font-size: 17px; }
 .ltags { display: flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
 .lmeta { grid-column: 1 / -1; }
+/* Held bills: one short row each */
+.held-tabs { margin-bottom: 4px; }
+.hlist { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.hrow { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.hpick { cursor: pointer; text-align: left; font: inherit; color: inherit; width: 100%; }
+.hpick:hover, .hpick:focus-visible { border-color: var(--p-primary-color); }
+.hwho { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.hwho b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.htot { font-size: 16px; white-space: nowrap; }
+.hact { display: flex; gap: 4px; }
+.tr-h { margin: 6px 0 0; font-size: 14px; }
+.split-step { display: flex; align-items: center; gap: 4px; }
+.split-step b { min-width: 32px; text-align: center; font-size: 16px; }
+.split-eq { align-items: center; gap: 12px; }
+.big-n { font-size: 28px; }
+@media (max-width: 560px) { .hrow { flex-wrap: wrap; } .hact { width: 100%; justify-content: flex-end; } }
 .lpill { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; padding: 4px 10px; border-radius: 999px; }
 .lpill.dine { background: color-mix(in srgb, var(--p-primary-color) 14%, var(--surface)); color: var(--p-primary-color); }
 .lpill.take { background: color-mix(in srgb, var(--text-2) 12%, var(--surface)); color: var(--text-2); }

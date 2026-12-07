@@ -2,7 +2,7 @@
 <script setup lang="ts">
 /** Receipt layout for screen and 80mm thermal printers. Works for server receipts and offline ones. */
 import { localName } from '@/i18n';
-import { dateTime, humanize, money, qty } from '@/utils/format';
+import { dateTime, humanize, money, orderTypeLabel, qty } from '@/utils/format';
 import { optionsText } from '@/utils/modifiers';
 import { formatKhr, usdToKhrUp } from '@shared/cash';
 
@@ -25,7 +25,7 @@ const changeText = (sale: any) => (Number(sale.changeKhr) ? [Number(sale.changeU
     <div class="sep" />
     <div v-if="sale.queueNo" class="queue">
       <div>Order</div><b>{{ sale.queueNo }}</b>
-      <div v-if="sale.orderType && sale.orderType !== 'RETAIL'">{{ sale.orderType === 'DINE_IN' ? 'Dine-in' + (sale.tableNo ? ' · Table ' + sale.tableNo : '') : humanize(sale.orderType) }}</div>
+      <div v-if="sale.orderType && sale.orderType !== 'RETAIL'">{{ orderTypeLabel(sale.orderType, sale.tableNo) }}</div>
     </div>
     <div class="row2"><span>Receipt</span><b>{{ sale.receiptNo }}</b></div>
     <div class="row2"><span>Date</span><span>{{ dateTime(sale.createdAt) }}</span></div>

@@ -56,6 +56,13 @@ const ACRONYMS: Record<string, string> = { KHQR: 'KHQR', E_WALLET: 'Other e-wall
 export const humanize = (s: string) =>
   ACRONYMS[s] ?? s.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
+/** "Dine-in · Table 5", "Takeaway · #12", "Pickup": a café order's type with its table or takeaway number */
+export function orderTypeLabel(type?: string | null, no?: string | null) {
+  if (type === 'DINE_IN') return `Dine-in${no ? ` · Table ${no}` : ''}`;
+  if (type === 'TAKEAWAY') return `Takeaway${no ? ` · #${no}` : ''}`;
+  return type ? humanize(type) : '';
+}
+
 /** 8899 0000 0000 0015 */
 export const cardNo = (n: string) => n.replace(/(\d{4})(?=\d)/g, '$1 ');
 /** •••• 0015 */
