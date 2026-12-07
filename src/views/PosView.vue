@@ -20,7 +20,7 @@ import { api, ApiError } from '@/api/client';
 import PosPayment, { type PayLine, type WalletCardInfo } from '@/components/pos/PosPayment.vue';
 import { formatKhr, splitChange, usdToKhrUp, type ChangeMode } from '@shared/cash';
 import PosOptions, { type ChosenOption, type OptionGroup } from '@/components/pos/PosOptions.vue';
-import { groupsForProduct } from '@/pos/options';
+import { groupsForProduct, partnerOptions } from '@/pos/options';
 import { optionsText } from '@/utils/modifiers';
 import PosReceipt from '@/components/pos/PosReceipt.vue';
 import { printElement } from '@/utils/print';
@@ -74,10 +74,13 @@ interface Cart {
   /** On hold: when and by whom (shown in the held list) */
   heldAt?: string | null;
   heldBy?: string | null;
+  /** Delivery partner order (Grab, foodpanda...): priced with the partner's prices, paid by the partner */
+  partner?: { id: string; code: string; name: string } | null;
+  partnerOrderNo?: string;
 }
 const CART_KEY = `pos.cart:${app.currentStoreId}`;
 const HELD_KEY = `pos.held:${app.currentStoreId}`;
-const newCart = (): Cart => ({ clientRef: uuid(), startedAt: new Date().toISOString(), lines: [], customer: null, wallet: null, coupon: null, voucher: null, orderType: 'TAKEAWAY', tableNo: '', redeemPoints: 0, discount: 0, discountPercent: 0, note: '', onlineOrderId: null, approval: null, heldAt: null, heldBy: null });
+const newCart = (): Cart => ({ clientRef: uuid(), startedAt: new Date().toISOString(), lines: [], customer: null, wallet: null, coupon: null, voucher: null, orderType: 'TAKEAWAY', tableNo: '', redeemPoints: 0, discount: 0, discountPercent: 0, note: '', onlineOrderId: null, approval: null, heldAt: null, heldBy: null, partner: null, partnerOrderNo: '' });
 // Every key of a cart is listed above with its empty value: Object.assign(cart, newCart()) only resets the keys it lists.
 const readJson = <T,>(k: string, d: T): T => {
   try { return JSON.parse(localStorage.getItem(k) ?? '') ?? d; } catch { return d; }
@@ -105,7 +108,68 @@ function onOptionsChosen(e: { modifiers: ChosenOption[]; quantity: number; note:
 }
 const sameOptions = (a?: ChosenOption[], b?: ChosenOption[]) => (a ?? []).map((x) => x.id).join() === (b ?? []).map((x) => x.id).join();
 
-function addProduct(p: CatalogItem, quantity = 1) {
+// ───────────── Delivery partner orders (Grab, foodpanda...) ─────────────
+const activePartners = computed(() => catalog.partners.value.filter((p) => p.isActive));
+/** The product as a partner order sells it: the partner's price and size / option prices in this store's group */
+function forPartner(p: CatalogItem, partnerId = cart.partner?.id): CatalogItem {
+  const pp = partnerId ? p.partnerPrices?.find((x) => x.partnerId === partnerId) : undefined;
+  if (!pp) return p;
+  return { ...p, price: pp.price ?? p.price, optionPrices: partnerOptions(p.optionPrices, pp.optionPrices) };
+}
+/** An option's price for the product (its own row, else the option's normal price; kept as it was when not offered) */
+function optionPriceFor(item: CatalogItem, o: ChosenOption) {
+  const rows = item.optionPrices ?? [];
+  const own = rows.find((r) => r.optionId === o.id);
+  if (own) return Number(own.price);
+  const g = optionGroups.value.find((x) => x.options.some((y) => y.id === o.id));
+  if (!g || rows.some((r) => r.groupId === g.id)) return Number(o.price);
+  return Number(g.options.find((y) => y.id === o.id)!.priceDelta);
+}
+/** Prices every line again: after choosing or removing a partner */
+function repriceCart() {
+  for (const l of cart.lines) {
+    const p = catalog.items.value.find((x) => x.id === l.productId);
+    if (!p) continue;
+    const item = forPartner(p);
+    l.modifiers = (l.modifiers ?? []).map((o) => ({ ...o, price: optionPriceFor(item, o).toFixed(2) }));
+    l.price = (Number(item.price) + l.modifiers.reduce((s, o) => s + Number(o.price), 0)).toFixed(2);
+  }
+}
+const partnerDlg = ref(false);
+const partnerPick = ref<string | null>(null);
+const partnerNo = ref('');
+const partnerNoInput = ref<any>(null);
+function openPartner() {
+  if (!activePartners.value.length) return notify.error('No delivery partners: add them in the admin portal (Delivery partners)');
+  if (cart.onlineOrderId) return notify.error('An online order cannot be a delivery partner order');
+  partnerPick.value = cart.partner?.id ?? (activePartners.value.length === 1 ? activePartners.value[0].id : null);
+  partnerNo.value = cart.partnerOrderNo ?? '';
+  partnerDlg.value = true;
+  nextTick(() => partnerNoInput.value?.$el?.focus?.());
+}
+function confirmPartner() {
+  const p = activePartners.value.find((x) => x.id === partnerPick.value);
+  if (!p) return notify.error('Choose the delivery partner');
+  const no = partnerNo.value.trim();
+  if (!no) return notify.error(`Type the ${p.code} order number`);
+  const changed = cart.partner?.id !== p.id;
+  cart.partner = { id: p.id, code: p.code, name: p.name };
+  cart.partnerOrderNo = no.slice(0, 40);
+  if (cart.orderType === 'DINE_IN') cart.orderType = 'TAKEAWAY';
+  cart.tableNo = '';
+  if (changed) repriceCart();
+  partnerDlg.value = false;
+}
+/** Back to a walk-in sale: walk-in prices again */
+function clearPartner() {
+  if (!cart.partner) return;
+  cart.partner = null;
+  cart.partnerOrderNo = '';
+  repriceCart();
+}
+
+function addProduct(p0: CatalogItem, quantity = 1) {
+  const p = forPartner(p0);
   if (p.modifierGroupIds?.length && optionGroups.value.length) {
     optProduct.value = p;
     optDlg.value = true;
@@ -266,6 +330,7 @@ function tableKey(k: string) {
   tableInput.value?.focus();
 }
 function confirmTable() {
+  clearPartner();
   cart.orderType = tableFor.value;
   cart.tableNo = tableText.value.trim();
   tableDlg.value = false;
@@ -487,7 +552,7 @@ const heldTabs = computed(() => [
   { v: 'DINE_IN', l: `Dine-in (${held.value.filter((h) => heldType(h) === 'DINE_IN').length})` },
   { v: 'TAKEAWAY', l: `Takeaway (${held.value.filter((h) => heldType(h) === 'TAKEAWAY').length})` },
 ]);
-const heldLabel = (h: Cart) => (h.orderType === 'PICKUP' ? 'Pickup' : orderTypeLabel(h.orderType ?? 'TAKEAWAY', h.tableNo));
+const heldLabel = (h: Cart) => (h.partner ? `${h.partner.code} #${h.partnerOrderNo}` : h.orderType === 'PICKUP' ? 'Pickup' : orderTypeLabel(h.orderType ?? 'TAKEAWAY', h.tableNo));
 /** One held bill opened in full ("Detail") */
 const heldDetail = ref<string | null>(null);
 const heldIndex = (ref: string | null) => held.value.findIndex((h) => h.clientRef === ref);
@@ -583,6 +648,7 @@ const splitStep = (l: Line) => (Number.isInteger(l.quantity) ? 1 : l.quantity);
 function openSplit() {
   if (!cart.lines.length) return;
   if (cart.onlineOrderId) return notify.error('An online order cannot be split; it was ordered as one.');
+  if (cart.partner) return notify.error(`A ${cart.partner.code} order is paid by the partner as one order: it cannot be split.`);
   splitMove.value = cart.lines.map(() => 0);
   splitMode.value = 'ITEMS';
   splitPeople.value = 2;
@@ -660,7 +726,7 @@ const shiftPadValue = computed<number | null>({
   set: (v) => (shiftField.value === 'usd' ? (openingCash.value = v ?? 0) : (openingKhr.value = v ?? 0)),
 });
 /** A popup is open: keyboard shortcuts pause, and the big keyboard under the products hides (popups have their own pad). */
-const anyDialogOpen = computed(() => discardDlg.value || discardApprDlg.value || tableDlg.value || onlineDlg.value || optDlg.value || payment.value || receiptDlg.value || custDlg.value || discDlg.value || lineDlg.value || shiftDlg.value || heldDlg.value || !!heldDetail.value || transferDlg.value || voidHeldDlg.value || voidHeldApprDlg.value || splitDlg.value || queueDlg.value || cashDlg.value || xDlg.value || cashApprDlg.value || approvalDlg.value || printersDlg.value || sellDlg.value || actDlg.value || topDlg.value || closeDlg.value);
+const anyDialogOpen = computed(() => partnerDlg.value || discardDlg.value || discardApprDlg.value || tableDlg.value || onlineDlg.value || optDlg.value || payment.value || receiptDlg.value || custDlg.value || discDlg.value || lineDlg.value || shiftDlg.value || heldDlg.value || !!heldDetail.value || transferDlg.value || voidHeldDlg.value || voidHeldApprDlg.value || splitDlg.value || queueDlg.value || cashDlg.value || xDlg.value || cashApprDlg.value || approvalDlg.value || printersDlg.value || sellDlg.value || actDlg.value || topDlg.value || closeDlg.value);
 // Line edit on a touchscreen: the pad fills the box chosen (quantity or discount)
 const lineField = ref<'qty' | 'disc'>('qty');
 const linePadValue = computed<number | null>({
@@ -750,6 +816,7 @@ const receiptDlg = ref(false);
 
 function openPay() {
   if (!cart.lines.length) return;
+  if (cart.partner && !cart.partnerOrderNo?.trim()) return openPartner();
   if (priced.value.error) return notify.error(priced.value.error);
   if (coupon.value.error) return notify.error(coupon.value.error);
   if (needsDiscountPin.value && !(cart.approval && cart.approval.percent >= manualPercent.value)) {
@@ -775,6 +842,7 @@ async function complete(payments: PayLine[], changeIn: ChangeMode = 'MIXED') {
     })),
     ...(store.value?.hasKitchen && { orderType: cart.orderType ?? 'TAKEAWAY', tableNo: (cart.orderType === 'DINE_IN' || cart.orderType === 'TAKEAWAY') && cart.tableNo ? cart.tableNo : undefined }),
     onlineOrderId: cart.onlineOrderId || undefined,
+    ...(cart.partner && { partnerId: cart.partner.id, partnerOrderNo: cart.partnerOrderNo, orderType: 'DELIVERY', tableNo: undefined }),
     payments,
     customerId: cart.customer?.id,
     redeemPoints: cart.redeemPoints || undefined,
@@ -838,7 +906,8 @@ async function saveOffline(body: any, payments: { method: string; amount: number
     cashier: { fullName: auth.user?.fullName },
     customer: cart.customer,
     items: cart.lines.map((l, i) => ({ productId: l.productId, categoryId: l.categoryId ?? null, name: l.name, nameKm: l.nameKm, quantity: l.quantity, unitPrice: l.price, discount: t.lines[i].discount, lineTotal: t.lines[i].total, promotion: promos.value[i]?.name ? { name: promos.value[i].name } : null, modifiers: l.modifiers, note: l.note })),
-    orderType: store.value?.hasKitchen ? cart.orderType : undefined, tableNo: cart.tableNo,
+    orderType: cart.partner ? 'DELIVERY' : store.value?.hasKitchen ? cart.orderType : undefined, tableNo: cart.partner ? undefined : cart.tableNo,
+    partner: cart.partner, partnerOrderNo: cart.partner ? cart.partnerOrderNo : undefined,
     subtotal: t.subtotal, discountTotal: t.discountTotal, taxTotal: t.taxTotal, total: t.total,
     pointsRedeemed: 0, pointsDiscount: 0, payments,
     changeDue: Math.round((paid - t.total) * 100) / 100,
@@ -1366,7 +1435,7 @@ async function logout() {
             <img v-if="p.imageUrl && !badImg.has(p.imageUrl)" :src="p.imageUrl" alt="" class="tile-img" loading="lazy" @error="badImg.add(p.imageUrl!)" />
             <span v-else class="tile-ini" aria-hidden="true" :data-ini="initials(localName(p as any))" />
             <span class="name">{{ localName(p as any) }}<i v-if="p.modifierGroupIds?.length" class="pi pi-sliders-h opt-mark" v-tooltip="'Has options'" /></span>
-            <span class="price">{{ m(p.price) }}</span>
+            <span class="price">{{ m(cart.partner ? forPartner(p).price : p.price) }}</span>
             <span class="meta">
               <span class="mono">{{ p.sku }}</span>
               <span v-if="p.trackStock" class="stock" :class="{ neg: Number(p.stock) <= 0, low: Number(p.stock) > 0 && Number(p.stock) <= 5 }">{{ qty(p.stock) }} {{ p.unit }}</span>
@@ -1386,19 +1455,31 @@ async function logout() {
 
       <!-- Cart -->
       <section class="cart-panel">
-        <div v-if="store?.hasKitchen" class="otype">
+        <div v-if="store?.hasKitchen || activePartners.length || cart.partner" class="otype" :class="{ three: store?.hasKitchen && (activePartners.length || cart.partner) }">
           <div v-if="cart.orderType === 'PICKUP'" class="ot-pickup"><i class="pi pi-globe" /> Pickup · online order</div>
           <template v-else>
-            <button type="button" class="ot-btn" :class="{ on: cart.orderType !== 'DINE_IN' }" :aria-pressed="cart.orderType !== 'DINE_IN'" data-test="ot-takeaway" @click="setTakeaway">
+            <button v-if="store?.hasKitchen" type="button" class="ot-btn" :class="{ on: !cart.partner && cart.orderType !== 'DINE_IN' }" :aria-pressed="!cart.partner && cart.orderType !== 'DINE_IN'" data-test="ot-takeaway" @click="setTakeaway">
               <i class="pi pi-shopping-bag" /><span>Takeaway</span>
-              <b v-if="cart.orderType === 'TAKEAWAY' && cart.tableNo" class="ot-table">#{{ cart.tableNo }}</b>
+              <b v-if="!cart.partner && cart.orderType === 'TAKEAWAY' && cart.tableNo" class="ot-table">#{{ cart.tableNo }}</b>
             </button>
-            <button type="button" class="ot-btn" :class="{ on: cart.orderType === 'DINE_IN' }" :aria-pressed="cart.orderType === 'DINE_IN'" @click="openTable">
+            <button v-if="store?.hasKitchen" type="button" class="ot-btn" :class="{ on: !cart.partner && cart.orderType === 'DINE_IN' }" :aria-pressed="!cart.partner && cart.orderType === 'DINE_IN'" @click="openTable">
               <i class="pi pi-users" /><span>Dine-in</span>
-              <b v-if="cart.orderType === 'DINE_IN' && cart.tableNo" class="ot-table">Table {{ cart.tableNo }}</b>
-              <i v-else-if="cart.orderType === 'DINE_IN'" class="pi pi-pencil ot-edit" aria-hidden="true" />
+              <b v-if="!cart.partner && cart.orderType === 'DINE_IN' && cart.tableNo" class="ot-table">Table {{ cart.tableNo }}</b>
+              <i v-else-if="!cart.partner && cart.orderType === 'DINE_IN'" class="pi pi-pencil ot-edit" aria-hidden="true" />
+            </button>
+            <button v-else type="button" class="ot-btn" :class="{ on: !cart.partner }" :aria-pressed="!cart.partner" data-test="ot-walkin" @click="clearPartner">
+              <i class="pi pi-shopping-bag" /><span>Walk-in</span>
+            </button>
+            <button v-if="activePartners.length || cart.partner" type="button" class="ot-btn" :class="{ on: !!cart.partner, partner: !!cart.partner }" :aria-pressed="!!cart.partner" data-test="ot-delivery" @click="openPartner">
+              <i class="pi pi-car" /><span>{{ cart.partner ? cart.partner.code : 'Delivery' }}</span>
+              <b v-if="cart.partner" class="ot-table">#{{ cart.partnerOrderNo }}</b>
             </button>
           </template>
+        </div>
+        <div v-if="cart.partner" class="partner-link" data-test="partner-banner">
+          <i class="pi pi-car" />
+          <span><b>{{ cart.partner.name }}</b> order <b class="mono">#{{ cart.partnerOrderNo }}</b> · {{ cart.partner.code }} prices · paid by {{ cart.partner.code }}</span>
+          <Button icon="pi pi-times" text rounded size="small" aria-label="Not a partner order" title="Not a partner order: walk-in prices" data-test="partner-clear" @click="clearPartner" />
         </div>
         <div class="cust">
           <template v-if="cart.customer">
@@ -1483,7 +1564,7 @@ async function logout() {
     </Teleport>
 
     <PosOptions v-model:visible="optDlg" :product="optProduct" :groups="optGroupsFor" :currency="cur" @add="onOptionsChosen" />
-    <PosPayment v-model:visible="payment" :parts="payParts" :amount-due="amountDue" :currency="cur" :busy="paying" :store-id="app.currentStoreId!" :khqr-enabled="!!(store as any)?.khqrAccountId" :wallet-card="cart.wallet" :voucher="cart.voucher" :khr-rate="khrRate" @pay="complete" @progress="payProgress = $event" />
+    <PosPayment v-model:visible="payment" :parts="payParts" :amount-due="amountDue" :currency="cur" :busy="paying" :store-id="app.currentStoreId!" :khqr-enabled="!!(store as any)?.khqrAccountId" :wallet-card="cart.wallet" :voucher="cart.voucher" :khr-rate="khrRate" :partner="cart.partner" @pay="complete" @progress="payProgress = $event" />
 
     <!-- Receipt after sale -->
     <Dialog v-model:visible="receiptDlg" header="Sale complete" modal :style="{ width: '420px' }" :breakpoints="{ '480px': '100vw' }" @hide="focusSearch">
@@ -1673,6 +1754,24 @@ async function logout() {
     </Dialog>
 
     <!-- Held sales -->
+    <Dialog v-model:visible="partnerDlg" header="Delivery partner order" modal :style="{ width: '480px' }" :breakpoints="{ '520px': '96vw' }" @hide="focusSearch">
+      <form class="partner-form" data-test="partner-dlg" @submit.prevent="confirmPartner">
+        <span class="small muted">Partner</span>
+        <div class="partner-picks">
+          <button v-for="p in activePartners" :key="p.id" type="button" class="partner-pick" :class="{ on: partnerPick === p.id }" :aria-pressed="partnerPick === p.id" data-test="partner-pick" @click="partnerPick = p.id; partnerNoInput?.$el?.focus?.()">
+            <b>{{ p.code }}</b><span>{{ p.name }}</span>
+          </button>
+        </div>
+        <label for="partner-no" class="small muted">Order number from the partner's app *</label>
+        <InputText id="partner-no" ref="partnerNoInput" v-model="partnerNo" maxlength="40" autocomplete="off" class="partner-no" placeholder="e.g. GF-1234" data-test="partner-no" />
+        <span class="small muted">The cart is priced with the partner's prices. Payment: paid by the partner.</span>
+        <div class="row table-actions">
+          <Button v-if="cart.partner" label="Walk-in sale" severity="secondary" outlined @click="clearPartner(); partnerDlg = false" />
+          <Button type="submit" :label="partnerPick && partnerNo.trim() ? `OK · ${activePartners.find((x) => x.id === partnerPick)?.code} #${partnerNo.trim()}` : 'OK'" icon="pi pi-check" class="table-ok" data-test="partner-ok" />
+        </div>
+      </form>
+    </Dialog>
+
     <Dialog v-model:visible="tableDlg" :header="tableFor === 'DINE_IN' ? 'Dine-in · table number' : 'Takeaway · number'" modal :style="{ width: '400px' }" :breakpoints="{ '440px': '96vw' }" @hide="focusSearch">
       <form class="table-pad" @submit.prevent="confirmTable">
         <label for="table-no" class="small muted">{{ tableFor === 'DINE_IN' ? 'Table number' : 'Takeaway number (tag or buzzer)' }}</label>
@@ -2096,6 +2195,20 @@ async function logout() {
 .coupon-row { color: var(--p-primary-color); font-weight: 600; }
 .close-result > * { flex-shrink: 0; }
 .close-result > .close-report { flex-shrink: 1; max-height: 38vh; overflow: auto; }
+.otype.three { grid-template-columns: 1fr 1fr 1fr; }
+.ot-btn { min-width: 0; }
+.ot-btn.partner { flex-direction: column; gap: 2px; }
+.ot-btn.partner .ot-table { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.partner-link { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--border); font-size: 13px; background: color-mix(in srgb, var(--p-primary-color) 10%, transparent); }
+.partner-link span { flex: 1; min-width: 0; }
+.partner-form { display: grid; gap: 10px; }
+.partner-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.partner-pick { display: grid; gap: 2px; padding: 12px; min-height: 64px; border-radius: 12px; border: 2px solid var(--border); background: var(--surface); color: inherit; cursor: pointer; text-align: left; font: inherit; }
+.partner-pick b { font-size: 17px; font-family: ui-monospace, monospace; }
+.partner-pick span { font-size: 13px; color: var(--muted, #888); }
+.partner-pick.on { border-color: var(--p-primary-color); background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); }
+.partner-pick.on span { color: inherit; }
+.partner-no { font-size: 22px; padding: 10px 12px; letter-spacing: .04em; }
 .online-link { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--border); font-size: 13px; background: color-mix(in srgb, var(--p-primary-color) 10%, transparent); }
 .online-link span { flex: 1; min-width: 0; }
 .qty { display: flex; align-items: center; gap: 4px; }

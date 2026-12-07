@@ -6,7 +6,7 @@ import { dateTime, qty } from '@/utils/format';
 import { optionsText } from '@/utils/modifiers';
 
 defineProps<{ sale: any; station?: string | null }>();
-const type = (s: any) => (s.orderType === 'DINE_IN' ? 'DINE-IN' : s.orderType === 'PICKUP' ? 'PICKUP' : 'TAKEAWAY');
+const type = (s: any) => (s.partner ? `DELIVERY · ${s.partner.code} #${s.partnerOrderNo}` : s.orderType === 'DINE_IN' ? 'DINE-IN' : s.orderType === 'PICKUP' ? 'PICKUP' : s.orderType === 'DELIVERY' ? 'DELIVERY' : 'TAKEAWAY');
 </script>
 
 <template>

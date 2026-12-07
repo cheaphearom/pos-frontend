@@ -1,0 +1,143 @@
+// Copyright (c) 2026 Chea Phearom. All rights reserved.
+// Proprietary and confidential: see the LICENSE file.
+// Browser test: delivery partners.
+//  - admin: partners page, store group codes, partner prices on the product screen, bulk by partner
+//  - POS: Delivery → partner → order number → partner prices → "Paid by GRAB" → receipt with the order number
+//  - admin: sales list by partner, partners report
+// Needs: seed data (GRAB, FOODPANDA, NHAM24; PP01 in a group; cashier1), API on :3000, vite preview on :4173, Playwright.
+const { chromium } = require('playwright');
+const OUT = process.env.SHOTS_DIR ? process.env.SHOTS_DIR + '/' : null;
+const W = 'http://localhost:4173', API = 'http://localhost:3000/api/v1';
+let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + msg); if (!c) fails++; };
+(async () => {
+  const browser = await chromium.launch();
+  const errors = [];
+  const newPage = async (w = 1366, h = 860) => {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: OUT ? 2 : 1 });
+    const p = await ctx.newPage();
+    p.on('pageerror', (e) => errors.push(e.message));
+    p.on('dialog', (d) => d.accept());
+    return p;
+  };
+  const shot = (p, n) => (OUT ? p.screenshot({ path: OUT + n + '.png' }) : null);
+  const login = async (p, email) => {
+    await p.goto(W + '/login'); await p.fill('#email', email); await p.fill('#password', 'Password@123'); await p.click('button[type=submit]');
+    await p.waitForURL((u) => !u.pathname.startsWith('/login')); await p.waitForTimeout(800);
+    return p.evaluate(() => localStorage.getItem('pos.accessToken'));
+  };
+
+  // ── Admin
+  const adm = await newPage();
+  const tok = await login(adm, 'admin@pos.local');
+  const call = async (method, path, body) => (await fetch(API + path, { method, headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json();
+  const partners = await call('GET', '/delivery-partners');
+  const grab = partners.find((p) => p.code === 'GRAB'), nham = partners.find((p) => p.code === 'NHAM24');
+  const pp01 = (await call('GET', '/stores')).find((s) => s.code === 'PP01');
+  const water = await call('GET', `/products/lookup?code=SKU-0001&storeId=${pp01.id}`);
+  const cat0 = await call('GET', `/products/catalog?storeId=${pp01.id}`);
+  const grabPrice = Number(cat0.products.find((p) => p.id === water.id).partnerPrices.find((x) => x.partnerId === grab.id)?.price);
+  ok(grabPrice > 0 && grabPrice !== Number(water.price), `GRAB sells the water at ${grabPrice} (walk-in ${water.price})`);
+
+  await adm.goto(W + '/delivery-partners'); await adm.waitForTimeout(900);
+  ok(await adm.locator('[data-test=partner-card]').count() >= 3, 'Delivery partners page lists the partners');
+  await shot(adm, 'dp-1-partners');
+
+  await adm.goto(W + '/store-groups'); await adm.waitForTimeout(900);
+  ok(await adm.locator('[data-test=group-code]').count() >= 2, 'store groups show their code');
+  await shot(adm, 'dp-2-group-codes');
+
+  // product screen: partner columns per group; set NHAM24 in PP01's group
+  const group = (await call('GET', '/store-groups')).groups.find((g) => g.stores.some((s) => s.id === pp01.id));
+  await adm.goto(W + '/products'); await adm.waitForTimeout(800);
+  await adm.locator('.toolbar input').first().fill('SKU-0001'); await adm.waitForTimeout(900);
+  await adm.locator('.p-datatable-tbody tr', { hasText: 'Mineral Water' }).first().locator('td').nth(2).click(); await adm.waitForTimeout(1400);
+  const heads = await adm.locator('[data-test=group-prices] th.partner-h').allInnerTexts();
+  ok(['GRAB', 'FOODPANDA', 'NHAM24'].every((c) => heads.includes(c)), `price table has partner columns (${heads.join(', ')})`);
+  const nInput = adm.locator(`#pp-NHAM24-${group.id}`);
+  await nInput.fill('0.55'); await nInput.press('Tab');
+  await adm.locator('[data-test=group-prices]').scrollIntoViewIfNeeded();
+  await shot(adm, 'dp-3-product-partner-prices');
+  await adm.getByRole('button', { name: 'Save', exact: true }).click(); await adm.waitForTimeout(1300);
+  const pp = await call('GET', `/delivery-partners/products/${water.id}`);
+  ok(pp.rows.find((r) => r.partnerId === nham.id && r.groupId === group.id)?.price === 0.55, 'NHAM24 price saved: 0.55');
+
+  // bulk by partner: preview only
+  await adm.goto(W + '/products'); await adm.waitForTimeout(800);
+  await adm.locator('.toolbar input').first().fill('SKU-0001'); await adm.waitForTimeout(900);
+  await adm.locator('.p-datatable-tbody tr', { hasText: 'Mineral Water' }).first().locator('.p-checkbox').click();
+  await adm.locator('[data-test=bulk-open]').click(); await adm.waitForTimeout(800);
+  await adm.locator('[data-test=bulk-scope] .p-togglebutton', { hasText: 'Delivery partner' }).click(); await adm.waitForTimeout(300);
+  await adm.locator('[data-test=bulk-partner]').click(); await adm.locator('.p-select-option', { hasText: 'NHAM24' }).click();
+  await adm.locator('[data-test=bulk-group]').click(); await adm.locator('.p-select-option', { hasText: group.name }).click();
+  await adm.getByRole('button', { name: '+/- $' }).click();
+  await adm.locator('[data-test=bulk-value] input').fill('0.05');
+  await adm.locator('[data-test=bulk-preview]').click(); await adm.waitForTimeout(1000);
+  const prev = await adm.locator('[data-test=bulk-table]').innerText();
+  ok(prev.includes('NHAM24') && prev.includes('$0.55') && prev.includes('$0.60'), 'bulk preview for NHAM24: 0.55 → 0.60');
+  await shot(adm, 'dp-4-bulk-partner');
+  await adm.keyboard.press('Escape');
+
+  // ── POS: a GRAB order
+  const pos = await newPage();
+  await login(pos, 'cashier1@pos.local');
+  await pos.goto(W + '/pos'); await pos.waitForSelector('.tile'); await pos.waitForTimeout(1500);
+  if (await pos.getByRole('button', { name: 'Open shift' }).count()) { await pos.getByRole('button', { name: 'Open shift' }).click(); await pos.locator('.p-dialog input').first().fill('50'); await pos.locator('.p-dialog button[type=submit]').click(); await pos.waitForTimeout(600); }
+  await pos.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('pos.cart:')) localStorage.removeItem(k); });
+  await pos.reload(); await pos.waitForSelector('.tile'); await pos.waitForTimeout(1500);
+  const search = pos.locator('input[placeholder*="Scan"], .search input').first();
+  await search.fill('Mineral'); await pos.waitForTimeout(500);
+  await pos.locator('.tile', { hasText: 'Mineral Water' }).first().click(); await pos.waitForTimeout(300);
+  await pos.locator('.tile', { hasText: 'Mineral Water' }).first().click(); await pos.waitForTimeout(300);
+  const lineText = async () => (await pos.locator('.cart-panel').innerText());
+  ok((await lineText()).includes('$' + Number(water.price).toFixed(2)), `walk-in price in the cart (${water.price})`);
+  ok(await pos.locator('[data-test=ot-delivery]').count() === 1, 'the POS has a Delivery button');
+  await pos.locator('[data-test=ot-delivery]').click(); await pos.waitForTimeout(400);
+  ok(await pos.locator('[data-test=partner-dlg]').count() === 1, 'Delivery opens the partner window');
+  await pos.locator('[data-test=partner-pick]', { hasText: 'GRAB' }).click();
+  await pos.locator('[data-test=partner-ok]').click(); await pos.waitForTimeout(300);
+  ok(await pos.locator('[data-test=partner-dlg]').count() === 1, 'no order number: the window stays open');
+  const orderNo = 'GF-' + String(Date.now()).slice(-5);
+  await pos.locator('[data-test=partner-no]').fill(orderNo);
+  await shot(pos, 'dp-5-pos-partner');
+  await pos.locator('[data-test=partner-ok]').click(); await pos.waitForTimeout(500);
+  ok(await pos.locator('[data-test=partner-banner]').count() === 1 && (await pos.locator('[data-test=ot-delivery]').innerText()).includes(orderNo), `cart shows GRAB #${orderNo}`);
+  ok((await lineText()).includes('$' + grabPrice.toFixed(2)), `the cart is priced at the GRAB price (${grabPrice})`);
+  ok((await pos.locator('.tile', { hasText: 'Mineral Water' }).first().innerText()).includes('$' + grabPrice.toFixed(2)), 'product tiles show the GRAB price');
+  await shot(pos, 'dp-6-pos-cart');
+
+  // pay: Paid by GRAB
+  await pos.getByRole('button', { name: /^Pay/ }).first().click(); await pos.waitForTimeout(600);
+  ok(await pos.locator('[data-test=partner-pay]').count() === 1, 'payment opens on "Paid by GRAB"');
+  await shot(pos, 'dp-7-pay-partner');
+  await pos.locator('[data-test=partner-paid]').click(); await pos.waitForTimeout(300);
+  await pos.locator('[data-test=complete-sale]').click(); await pos.waitForTimeout(1800);
+  const rcpt = pos.locator('[data-test=receipt-partner]').first();
+  ok(await rcpt.count() === 1 && (await rcpt.innerText()).includes(orderNo), 'the receipt shows Grab and the order number');
+  await shot(pos, 'dp-8-receipt');
+  await pos.keyboard.press('Escape'); await pos.waitForTimeout(300);
+  ok(await pos.locator('[data-test=partner-banner]').count() === 0, 'the next sale is a walk-in sale again');
+
+  // ── Admin: the sale, the sales list, the report
+  const list = await call('GET', `/sales?partnerId=${grab.id}&limit=5`);
+  const sale = list.data.find((s) => s.partnerOrderNo === orderNo);
+  ok(!!sale && sale.orderType === 'DELIVERY', `sale saved as a GRAB delivery (${sale?.receiptNo})`);
+  const full = sale ? await call('GET', `/sales/${sale.id}`) : null;
+  ok(full?.payments?.[0]?.method === 'DELIVERY_PARTNER', 'payment: paid by partner (no cash in the drawer)');
+  await adm.goto(W + '/sales'); await adm.waitForTimeout(900);
+  await adm.locator('[data-test=partner-filter]').click(); await adm.locator('.p-select-option', { hasText: 'GRAB' }).click(); await adm.waitForTimeout(900);
+  ok((await adm.locator('[data-test=sale-partner]').first().innerText()).includes(orderNo), 'sales list: GRAB filter shows the order number');
+  await shot(adm, 'dp-9-sales-list');
+  await adm.goto(W + '/reports'); await adm.waitForTimeout(2500);
+  const rep = adm.locator('[data-test=partners-report]');
+  ok(await rep.count() === 1 && (await rep.innerText()).includes('GRAB'), 'Reports: Delivery partners card with GRAB');
+  if (await rep.count()) { await rep.scrollIntoViewIfNeeded(); await shot(adm, 'dp-10-report'); }
+
+  // clean up: void the test sale, NHAM24 back to the walk-in price
+  if (sale) await call('POST', `/sales/${sale.id}/void`, { reason: 'partner e2e test' });
+  await call('PUT', `/delivery-partners/products/${water.id}`, { rows: [{ partnerId: nham.id, groupId: group.id, price: null }] });
+
+  ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors[0] : ''));
+  await browser.close();
+  console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
+  process.exit(fails ? 1 : 0);
+})();

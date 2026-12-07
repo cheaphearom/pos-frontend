@@ -25,12 +25,14 @@ const changeText = (sale: any) => (Number(sale.changeKhr) ? [Number(sale.changeU
     <div class="sep" />
     <div v-if="sale.queueNo" class="queue">
       <div>Order</div><b>{{ sale.queueNo }}</b>
-      <div v-if="sale.orderType && sale.orderType !== 'RETAIL'">{{ orderTypeLabel(sale.orderType, sale.tableNo) }}</div>
+      <div v-if="sale.partner">Delivery · {{ sale.partner.code }}</div>
+      <div v-else-if="sale.orderType && sale.orderType !== 'RETAIL'">{{ orderTypeLabel(sale.orderType, sale.tableNo) }}</div>
     </div>
     <div class="row2"><span>Receipt</span><b>{{ sale.receiptNo }}</b></div>
     <div class="row2"><span>Date</span><span>{{ dateTime(sale.createdAt) }}</span></div>
     <div class="row2"><span>Cashier</span><span>{{ sale.cashier?.fullName }}</span></div>
     <div v-if="sale.customer" class="row2"><span>Member</span><span>{{ sale.customer.name }}</span></div>
+    <div v-if="sale.partner" class="row2" data-test="receipt-partner"><span>{{ sale.partner.name }}</span><b>#{{ sale.partnerOrderNo }}</b></div>
     <div class="sep" />
     <div v-for="(i, n) in sale.items" :key="n" class="item">
       <div class="row2"><span>{{ localName(i) }}</span><span>{{ m(i.lineTotal) }}</span></div>

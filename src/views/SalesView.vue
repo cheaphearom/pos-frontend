@@ -20,12 +20,15 @@ const auth = useAuth();
 const route = useRoute();
 const notify = useNotify();
 const list = usePagedList('/sales', {
-  storeId: app.currentStoreId, search: (route.query.receipt as string) ?? '', status: null, from: null, to: null, offline: false,
+  storeId: app.currentStoreId, search: (route.query.receipt as string) ?? '', status: null, from: null, to: null, offline: false, partnerId: null as string | null,
   ...(auth.role === 'CASHIER' && { cashierId: auth.user?.id }),
 });
 const cur = computed(() => app.currentStore?.currency ?? 'USD');
 const m = (v: any) => money(v, cur.value);
 const statusSeverity: Record<string, string> = { COMPLETED: 'success', PARTIALLY_REFUNDED: 'warn', REFUNDED: 'danger', VOIDED: 'secondary' };
+// delivery partners (Grab, foodpanda...): filter their orders
+const partners = ref<{ id: string; code: string; name: string }[]>([]);
+api.get<any[]>('/delivery-partners').then((ps) => (partners.value = ps)).catch(() => {});
 const statuses = ['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'VOIDED'].map((v) => ({ v, l: humanize(v) }));
 
 // ── Receipt
@@ -126,6 +129,7 @@ onMounted(() => {
         <IconField><InputIcon class="pi pi-search" /><InputText v-model="list.filters.search" placeholder="Receipt no. or OFF-7K2F-0002" v-tooltip.bottom="'A receipt number, or the number on an offline receipt: OFF-7K2F-0002 (one sale), OFF-7K2F (one till), OFF (all offline)'" /></IconField>
         <Select v-model="list.filters.status" :options="statuses" option-label="l" option-value="v" placeholder="All statuses" show-clear />
         <DateRange v-model:from="list.filters.from" v-model:to="list.filters.to" />
+        <Select v-if="partners.length" v-model="list.filters.partnerId" :options="partners" :option-label="(p: any) => `${p.code} · ${p.name}`" option-value="id" placeholder="All orders" show-clear data-test="partner-filter" />
         <label class="row small"><ToggleSwitch v-model="list.filters.offline" data-test="offline-only" /> Offline sales only</label>
       </div>
       <DataTable :value="list.rows.value" lazy paginator :rows="list.page.rows" :first="list.page.first" :total-records="list.total.value"
@@ -134,7 +138,10 @@ onMounted(() => {
         <Column header="Receipt"><template #body="{ data }"><span class="mono">{{ data.receiptNo }}</span><div v-if="data.offlineNo" class="small mono off-no" v-tooltip.right="'Made offline: number on the till\'s receipt'"><i class="pi pi-wifi" /> {{ data.offlineNo }}</div></template></Column>
         <Column header="Time"><template #body="{ data }">{{ dateTime(data.createdAt) }}</template></Column>
         <Column header="Cashier"><template #body="{ data }">{{ data.cashier?.fullName ?? data.channel }}</template></Column>
-        <Column header="Customer"><template #body="{ data }">{{ data.customer?.name ?? '—' }}</template></Column>
+        <Column header="Customer"><template #body="{ data }">
+          <span v-if="data.partner" class="partner-tag" data-test="sale-partner"><i class="pi pi-car" /> {{ data.partner.code }} <span class="mono">#{{ data.partnerOrderNo }}</span></span>
+          <template v-else>{{ data.customer?.name ?? '—' }}</template>
+        </template></Column>
         <Column header="Items" class="right"><template #body="{ data }">{{ data._count.items }}</template></Column>
         <Column header="Total" class="right"><template #body="{ data }"><b class="num">{{ m(data.total) }}</b></template></Column>
         <Column header="Status"><template #body="{ data }"><Tag :value="humanize(data.status)" :severity="statusSeverity[data.status]" /></template></Column>
@@ -151,6 +158,7 @@ onMounted(() => {
           <div v-if="sale.offlineNo" class="small off-no">Made offline · till receipt <span class="mono">{{ sale.offlineNo }}</span></div>
           <div class="small">Cashier: {{ sale.cashier?.fullName ?? sale.channel }}</div>
           <div class="small" v-if="sale.customer">Member: {{ sale.customer.name }} ({{ sale.customer.code }})</div>
+          <div v-if="sale.partner" class="small partner-line" data-test="receipt-partner"><i class="pi pi-car" /> <b>{{ sale.partner.name }}</b> ({{ sale.partner.code }}) order <b class="mono">#{{ sale.partnerOrderNo }}</b></div>
           <Tag class="mt no-print" :value="humanize(sale.status)" :severity="statusSeverity[sale.status]" />
         </div>
         <table class="r-items">
@@ -237,4 +245,6 @@ onMounted(() => {
 .r-items td { padding: 6px 0; border-bottom: 1px dashed var(--border); vertical-align: top; }
 .r-totals td { padding: 3px 0; }
 .r-totals .big td { font-size: 17px; font-weight: 700; border-top: 1px solid var(--border); padding-top: 8px; }
+.partner-tag { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--p-primary-color); }
+.partner-line { margin-top: 2px; }
 </style>
