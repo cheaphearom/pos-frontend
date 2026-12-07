@@ -12,6 +12,7 @@ Open **http://localhost:5173/pos** (cashiers go there automatically after login;
 - **Cart:** + / − buttons, tap the quantity for weights (e.g. 1.25 kg), line discount, whole-sale discount (amount or %).
 - **Members:** F4, then phone or card number. Register new members on the spot. Use points as payment.
 - **Payment:** cash with quick banknote buttons and change, KHQR, card, bank transfer, e-wallet, or split across several.
+  Delivery partner orders are **paid by the partner** (see below).
 - **Receipt:** printed at 80 mm width for thermal printers (choose the printer in the print dialog,
   or set it as the default printer and enable silent printing in the browser kiosk mode).
 - **Hold / recall** a sale while serving the next customer. The cart survives a page reload.
@@ -60,6 +61,22 @@ it stays in the queue with the reason so a manager can retry or delete it.
 
 The app itself also opens without internet (service worker), after it has been opened once online.
 Service workers need **HTTPS** (or `localhost`), so serve the production build over HTTPS for tills.
+
+### Delivery partner orders (Grab, foodpanda, Nham24…)
+
+Orders that come in through a delivery app are rung up at the POS like a sale, at the partner's prices:
+
+1. Press **Delivery** on the order-type bar, choose the partner and type the **partner's order number** (required;
+   the same number cannot be used twice for one partner).
+2. The cart, the product tiles and option prices switch to the partner's prices. A banner shows the partner and order
+   number; **Walk-in** (or ✕ on the banner) goes back to a walk-in sale at the normal prices.
+3. **Pay** opens on **"Paid by GRAB"**: the partner pays the shop later, so no money goes in the drawer. X/Z reports
+   list it as "Paid by partner", outside the expected cash. A partner order cannot be split.
+4. The receipt and the kitchen ticket show the partner and the order number. The sale is saved as a **Delivery** order.
+
+Prices: **partner price in the store's group → store group price → normal price**. They are set on the product screen
+(see *Prices* below). Partner orders work offline too: the partner list and prices are in the POS's saved catalogue.
+Held carts keep the partner.
 
 ## Café mode (coffee shops)
 
@@ -267,17 +284,32 @@ chooses which store you are working in.
 | Page | What you can do | Who |
 |---|---|---|
 | Dashboard | Today vs yesterday, 30-day sales chart, top products, low stock, my shift | everyone (charts: managers) |
-| Reports | Sales by day/week/month/store, profit, top products, payment methods, cashiers, loyalty, stock value, CSV export | managers |
-| Sales | Search receipts, view and print a receipt, refund items, void a sale from today | everyone (cashiers refund / void with a manager PIN) |
+| Reports | Sales by day/week/month/store, profit, top products, payment methods, cashiers, delivery partners, loyalty, stock value, CSV export | managers |
+| Sales | Search receipts, filter by delivery partner, view and print a receipt, refund items, void a sale from today | everyone (cashiers refund / void with a manager PIN) |
 | Shifts | Open and close a cash drawer shift, see expected vs counted cash | everyone |
 | Customers | Members, points balance, purchase and points history, adjust points | everyone (adjust: managers) |
-| Products | Catalogue with store price, margin and stock | everyone (edit: super admin) |
+| Products | Catalogue with the price in the selected store, margin and stock; prices by store group and delivery partner; bulk and scheduled price changes | everyone (edit: super admin; prices: also admins with the pricing permission) |
 | Categories | Category tree | super admin |
-| Inventory | Stock levels, low-stock filter, receive goods, adjust stock, store price and reorder level, stock history | managers |
+| Inventory | Stock levels, low-stock filter, receive goods, adjust stock, reorder level, stock history (the store's price is shown, set by its store group) | managers |
 | Transfers | Send stock to another store, receive or cancel | managers |
 | Users | Staff accounts, roles and store assignment | managers (cashiers only) / super admin |
 | Stores | Branches, tax rate, currency | super admin |
+| Store groups | Stores that share one price list (code, name, member stores) | super admin, admins with the pricing permission |
+| Delivery partners | Grab, foodpanda… (code, name, on/off, order) | super admin, admins with the pricing permission |
 | Integrations | API keys and webhooks with delivery log, test and retry | super admin |
+
+### Prices
+
+Prices are not set per store. Each product has a **normal price**, and the product screen's price table has:
+
+- one column per **store group** (e.g. `CITY`, `TOUR`): the price in every store of that group. Empty = normal price.
+  A store without a group sells at the normal prices.
+- one column per **delivery partner** in each group: the price of that partner's orders. Empty = the group's price.
+- for products with sizes, one row per size.
+
+**Change prices** (select products → bulk) raises or lowers prices by % or $, or sets them, for the normal price, one
+store group, or one delivery partner in a group, now or at a set time (**Scheduled price changes**).
+When a store joins a group with different prices, the Store groups page shows them and lets you keep the store's prices.
 
 For production, build it with `npm run build:web` and serve `dist` with Nginx,
 forwarding `/api` to the API server. All routes should fall back to `index.html`.
