@@ -13,7 +13,7 @@ const type = (s: any) => (s.orderType === 'DINE_IN' ? 'DINE-IN' : s.orderType ==
   <div class="kt">
     <div class="head">{{ station ? station.toUpperCase() : 'KITCHEN' }} · {{ sale.store?.name }}</div>
     <div class="no">{{ sale.queueNo || sale.receiptNo }}</div>
-    <div class="type">{{ type(sale) }}<template v-if="sale.orderType === 'DINE_IN' && sale.tableNo"> · TABLE {{ sale.tableNo }}</template></div>
+    <div class="type">{{ type(sale) }}<template v-if="sale.orderType === 'DINE_IN' && sale.tableNo"> · TABLE {{ sale.tableNo }}</template><template v-else-if="sale.orderType === 'TAKEAWAY' && sale.tableNo"> · #{{ sale.tableNo }}</template></div>
     <div class="meta">{{ dateTime(sale.createdAt) }} · {{ sale.cashier?.fullName }}</div>
     <div class="sep" />
     <div v-for="(i, n) in sale.items" :key="n" class="kt-item">

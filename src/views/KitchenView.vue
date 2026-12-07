@@ -86,7 +86,7 @@ const cols = computed(() => [
 const clock = computed(() => new Date(now.value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
 const minutes = (o: any) => Math.floor((now.value - new Date(o.createdAt).getTime()) / 60000);
 const age = (o: any) => (minutes(o) >= 10 ? 'late' : minutes(o) >= 5 ? 'slow' : 'ok');
-const typeLabel = (o: any) => (o.orderType === 'DINE_IN' ? `Dine-in${o.tableNo ? ' · T' + o.tableNo : ''}` : humanize(o.orderType));
+const typeLabel = (o: any) => (o.orderType === 'DINE_IN' ? `Dine-in${o.tableNo ? ' · T' + o.tableNo : ''}` : o.orderType === 'TAKEAWAY' && o.tableNo ? `Takeaway · #${o.tableNo}` : humanize(o.orderType));
 const totalItems = computed(() => orders.value.filter((o) => ['NEW', 'PREPARING'].includes(o.kitchenStatus)).reduce((s, o) => s + o.items.reduce((t: number, i: any) => t + Number(i.quantity), 0), 0));
 
 onMounted(() => {

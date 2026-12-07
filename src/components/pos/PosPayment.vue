@@ -14,7 +14,7 @@ import KeyboardToggle from '@/components/KeyboardToggle.vue';
 import { useTouchKeyboard } from '@/composables/useTouchKeyboard';
 
 export interface WalletCardInfo { cardNumber: string; balance: string | number; hasPin: boolean; status: string; customer?: { name: string } | null }
-const props = defineProps<{ amountDue: number; currency: string; busy: boolean; storeId: string; khqrEnabled: boolean; walletCard?: WalletCardInfo | null; voucher?: { code: string; balance: string } | null; khrRate?: number | null }>();
+const props = defineProps<{ amountDue: number; currency: string; busy: boolean; storeId: string; khqrEnabled: boolean; walletCard?: WalletCardInfo | null; voucher?: { code: string; balance: string } | null; khrRate?: number | null; parts?: number | null }>();
 const notify = useNotify();
 export interface PayLine { method: string; amount: number; reference?: string; pin?: string; currency?: 'KHR'; tendered?: number; rate?: number }
 const emit = defineEmits<{ pay: [PayLine[], ChangeMode]; progress: [PaymentProgress | null] }>();
@@ -49,10 +49,17 @@ const nonCash = computed(() => payments.value.filter((p) => p.method !== 'CASH')
 const change = computed(() => r2(Math.max(0, paid.value - props.amountDue)));
 const done = computed(() => paid.value >= props.amountDue - 1e-9);
 
+// ───── Split equally: each person pays one part (the last part takes the cents left over) ─────
+const part = computed(() => (props.parts && props.parts > 1 ? Math.floor((props.amountDue * 100) / props.parts) / 100 : 0));
+/** What the next payment should be: one person's part, or everything left */
+const target = computed(() => (part.value && remaining.value - part.value > 0.009 * props.parts! ? part.value : remaining.value));
+const partsPaid = computed(() => (part.value ? Math.min(props.parts!, done.value ? props.parts! : Math.floor((paid.value + 0.005) / part.value)) : 0));
+
 // ───── Riel (dual currency) ─────
 const rate = computed(() => props.khrRate || 0);
 const dueKhr = computed(() => (rate.value ? usdToKhrUp(props.amountDue, rate.value) : 0));
 const remainingKhr = computed(() => (rate.value ? usdToKhrUp(remaining.value, rate.value) : 0));
+const targetKhr = computed(() => (rate.value ? usdToKhrUp(target.value, rate.value) : 0));
 const CHANGE_KEY = 'pos.changeIn';
 const changeMode = ref<ChangeMode>(((): ChangeMode => { try { return (localStorage.getItem(CHANGE_KEY) as ChangeMode) || 'MIXED'; } catch { return 'MIXED'; } })());
 watch(changeMode, (v) => { try { localStorage.setItem(CHANGE_KEY, v); } catch { /* ignore */ } });
@@ -60,7 +67,7 @@ const CHANGE_MODES = [{ v: 'MIXED', l: '$ + ៛' }, { v: 'KHR', l: 'All ៛' }, 
 const changeSplit = computed(() => splitChange(change.value, rate.value || null, changeMode.value));
 /** Riel notes above what is still to pay */
 const quickKhr = computed(() => {
-  const due = remainingKhr.value;
+  const due = targetKhr.value;
   const set = new Set<number>([due]);
   for (const n of [1000, 5000, 10000, 20000, 50000, 100000]) {
     const up = Math.ceil(due / n) * n;
@@ -72,7 +79,7 @@ const quickKhr = computed(() => {
 
 /** Banknote shortcuts above the amount due. */
 const quick = computed(() => {
-  const due = remaining.value;
+  const due = target.value;
   const notes = [1, 2, 5, 10, 20, 50, 100];
   const set = new Set<number>([due]);
   for (const n of notes) {
@@ -102,7 +109,7 @@ async function startKhqr() {
   stopKhqr();
   khqrBusy.value = true;
   try {
-    const amount = remaining.value;
+    const amount = target.value;
     const res = await api.post('/payments/khqr', { storeId: props.storeId, amount });
     khqr.value = { ...res, amount };
     khqrImg.value = await QRCode.toDataURL(res.qr, { width: 300, margin: 1, errorCorrectionLevel: 'M' });
@@ -138,7 +145,7 @@ function khqrPaid() {
   stopKhqr();
   payments.value.push({ method: 'KHQR', amount: k.amount, reference: k.md5 });
   notify.success('KHQR payment received', money(k.amount, props.currency));
-  amount.value = remaining.value;
+  amount.value = target.value;
   afterAdd();
 }
 watch(method, (m) => m !== 'KHQR' && stopKhqr());
@@ -157,7 +164,7 @@ async function findWallet() {
   try {
     wcard.value = await api.get('/wallet/cards/lookup', { code: wCode.value.trim() });
     if (wcard.value!.status !== 'ACTIVE') notify.error(`This card is ${wcard.value!.status.toLowerCase()}`);
-    amount.value = Math.min(remaining.value, r2(wBalance.value));
+    amount.value = Math.min(target.value, r2(wBalance.value));
   } catch (e) { notify.error(e); } finally { wBusy.value = false; }
 }
 function addWallet() {
@@ -172,7 +179,7 @@ function addWallet() {
   payments.value.push({ method: 'WALLET', amount: a, reference: wcard.value.cardNumber, pin });
   reference.value = '';
   wPin.value = '';
-  amount.value = remaining.value;
+  amount.value = target.value;
   afterAdd();
 }
 
@@ -185,7 +192,7 @@ async function findVoucher() {
     const v = await api.get('/vouchers/lookup', { code: vCode.value.trim() });
     if (v.status !== 'ACTIVE' || v.expired) return notify.error(v.expired ? 'This voucher has expired' : v.status === 'INACTIVE' ? 'This voucher was not sold yet' : `Voucher is ${v.status.toLowerCase()}`);
     vinfo.value = { code: v.code, balance: Number(v.balance) };
-    amount.value = Math.min(remaining.value, r2(vLeft.value));
+    amount.value = Math.min(target.value, r2(vLeft.value));
   } catch (e) { notify.error(e); }
 }
 function addVoucher() {
@@ -194,7 +201,7 @@ function addVoucher() {
   if (a > r2(vLeft.value) + 1e-9) return notify.error(`Voucher has only ${money(vLeft.value, props.currency)}`);
   if (nonCash.value + a > props.amountDue + 1e-9) return notify.error('A voucher cannot pay more than the amount due (no change on vouchers)');
   payments.value.push({ method: 'VOUCHER', amount: a, reference: vinfo.value.code });
-  amount.value = remaining.value;
+  amount.value = target.value;
   afterAdd();
 }
 
@@ -208,13 +215,13 @@ watch(visible, (v) => {
   payments.value = [];
   method.value = 'CASH';
   reference.value = '';
-  amount.value = props.amountDue;
+  amount.value = target.value;
   focus();
 });
 watch(method, (m) => {
   amount.value =
     m === 'WALLET' && wcard.value ? Math.min(remaining.value, r2(wBalance.value)) : m === 'VOUCHER' && vinfo.value ? Math.min(remaining.value, r2(vLeft.value))
-      : m === 'CASH_KHR' ? remainingKhr.value : remaining.value;
+      : m === 'CASH_KHR' ? targetKhr.value : target.value;
   focus();
 });
 
@@ -227,7 +234,7 @@ function add(value?: number) {
     const riel = Math.round((value ?? amount.value ?? 0) / 100) * 100;
     if (riel <= 0) return;
     payments.value.push({ method: 'CASH', amount: khrToUsd(riel, rate.value), currency: 'KHR', tendered: riel, rate: rate.value });
-    amount.value = remainingKhr.value;
+    amount.value = targetKhr.value;
     afterAdd();
     return;
   }
@@ -236,7 +243,7 @@ function add(value?: number) {
   if (method.value !== 'CASH' && nonCash.value + a > props.amountDue + 1e-9) return;
   payments.value.push({ method: method.value, amount: a, reference: reference.value || undefined });
   reference.value = '';
-  amount.value = method.value === 'CASH_KHR' ? remainingKhr.value : remaining.value;
+  amount.value = method.value === 'CASH_KHR' ? targetKhr.value : target.value;
   afterAdd();
 }
 
@@ -287,6 +294,10 @@ watch(
         <div class="muted">Amount due</div>
         <div class="big">{{ money(amountDue, currency) }}</div>
         <div v-if="rate" class="khr-due" data-test="due-khr">{{ formatKhr(dueKhr) }} <span class="muted small">· {{ rate.toLocaleString() }} ៛ = $1</span></div>
+      </div>
+      <div v-if="part" class="parts" data-test="pay-parts">
+        <i class="pi pi-users" /> Split equally · {{ parts }} people · <b>{{ money(part, currency) }}</b> each
+        <span class="muted">· {{ partsPaid }} of {{ parts }} paid</span>
       </div>
 
       <div class="methods">
@@ -449,4 +460,5 @@ watch(
 .khqr-head { background: #e1232e; color: #fff; font-weight: 800; letter-spacing: .1em; padding: 10px; }
 .khqr-card img { display: block; margin: 14px auto 4px; }
 .khqr-amount { color: #111; font-size: 22px; font-weight: 800; padding: 4px 0 14px; }
+.parts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--p-primary-color) 10%, var(--surface)); }
 </style>
