@@ -6,7 +6,7 @@
  */
 export const ADMIN_PERMISSIONS = [
   { key: 'products', label: 'Products', hint: 'new products, photos, normal prices, import' },
-  { key: 'pricing', label: 'Store groups & group prices', hint: 'groups, prices per group, size prices, bulk and scheduled price changes' },
+  { key: 'pricing', label: 'Store groups, delivery partners & their prices', hint: 'groups, partners, prices per group and partner, size prices, bulk and scheduled price changes' },
   { key: 'catalogue', label: 'Categories, drink options & recipes', hint: '' },
   { key: 'marketing', label: 'Promotions, coupons & gift vouchers', hint: '' },
   { key: 'wallet', label: 'Create wallet cards', hint: '' },
