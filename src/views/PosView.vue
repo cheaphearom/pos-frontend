@@ -2304,7 +2304,7 @@ async function logout() {
 .tools :deep(.p-button) { border-radius: 9px; }
 .shift-chip :deep(.p-button-label) { white-space: nowrap; }
 
-.body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 430px; }
+.body { flex: 1; min-height: 0; display: grid; /* products 60% | cart 40% (the cart never narrower than 360px) */ grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr); }
 
 /* Products */
 .catalog-panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 14px; gap: 10px; }
@@ -2489,7 +2489,6 @@ kbd { font: inherit; font-size: 11px; font-weight: 700; border: 1px solid var(--
   .tools :deep(.p-button-label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .tools :deep(.p-button) { padding-inline: 9px; }
   .who { display: none; }
-  .body { grid-template-columns: 1fr 390px; }
 }
 @media (max-width: 900px) {
   .pos-screen { height: auto; min-height: 100vh; }
