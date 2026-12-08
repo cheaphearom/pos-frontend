@@ -15,6 +15,8 @@ export function groupsForProduct(all: OptionGroup[], groupIds: string[] | undefi
   return (groupIds ?? [])
     .map((id) => all.find((g) => g.id === id))
     .filter((g): g is OptionGroup => !!g)
+    // a modifier (sugar, ice) never changes the price
+    .map((g) => (g.type === 'MODIFIER' ? { ...g, options: g.options.map((o) => ({ ...o, priceDelta: '0' })) } : g))
     .map((g) => {
       const rows = mine.filter((r) => r.groupId === g.id);
       if (!rows.length) return g;
@@ -22,7 +24,7 @@ export function groupsForProduct(all: OptionGroup[], groupIds: string[] | undefi
         .filter((o) => rows.some((r) => r.optionId === o.id))
         .map((o) => {
           const r = rows.find((x) => x.optionId === o.id)!;
-          return { ...o, priceDelta: String(r.price), isDefault: r.isDefault };
+          return { ...o, priceDelta: g.type === 'MODIFIER' ? '0' : String(r.price), isDefault: r.isDefault };
         });
       return { ...g, options };
     })

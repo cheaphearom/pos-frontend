@@ -128,7 +128,7 @@ const busiest = computed(() => {
 // ── Order type and sizes / options
 const ORDER_TYPES: Record<string, string> = { RETAIL: 'Shop sale', TAKEAWAY: 'Takeaway', DINE_IN: 'Dine-in', PICKUP: 'Pick-up', DELIVERY: 'Delivery' };
 const orderLabel = (x: any) => (x.channel === 'ONLINE' ? 'Online · ' : x.channel && x.channel !== 'POS' ? `${humanize(x.channel)} · ` : '') + (ORDER_TYPES[x.orderType] ?? humanize(x.orderType));
-const sizeGroup = computed(() => (r.options?.data ?? []).find((g: any) => g.group.toLowerCase() === 'size') ?? null);
+const sizeGroup = computed(() => (r.options?.data ?? []).find((g: any) => (g.type ? g.type === 'SIZE' : g.group.toLowerCase() === 'size')) ?? null);
 /** Size columns in the order they sell (from the Size group), then any other size names. */
 const sizeCols = computed(() => {
   const cols: string[] = (sizeGroup.value?.options ?? []).map((o: any) => o.option);
@@ -345,6 +345,10 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         <div class="card" data-test="options">
           <div class="row" style="justify-content: space-between"><h3>Sizes and drink options</h3><Button label="CSV" icon="pi pi-download" size="small" text :disabled="!r.options.data.length" @click="exportOptions" /></div>
           <span v-if="!r.options.data.length" class="muted">No sizes or options sold in this period</span>
+          <div v-if="r.options.addons?.quantity" class="addon-total" data-test="addon-total">
+            <span>Add-ons sold</span><b class="num">{{ num(r.options.addons.quantity, 3) }}</b>
+            <span>extra charged</span><b class="num">{{ m(r.options.addons.extra) }}</b>
+          </div>
           <template v-if="sizeGroup">
             <div class="opt-head"><b>Size</b><span class="muted small">{{ num(sizeGroup.quantity, 3) }} drinks · extra charged {{ m(sizeGroup.extra) }}</span></div>
             <div class="bars">
@@ -356,7 +360,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
             </div>
           </template>
           <div v-for="g in otherGroups" :key="g.group" class="mt">
-            <div class="opt-head"><b>{{ g.group }}</b><span class="muted small">{{ num(g.quantity, 3) }} chosen<template v-if="g.extra"> · extra charged {{ m(g.extra) }}</template></span></div>
+            <div class="opt-head"><b>{{ g.group }} <span v-if="g.type" class="opt-type" :class="g.type.toLowerCase()">{{ g.type === 'ADDON' ? 'Add-on' : 'Modifier' }}</span></b><span class="muted small">{{ num(g.quantity, 3) }} chosen<template v-if="g.extra"> · extra charged {{ m(g.extra) }}</template></span></div>
             <div class="bars">
               <div v-for="o in g.options" :key="o.option" class="bar-row">
                 <span class="bar-l">{{ o.option }}</span>
@@ -636,4 +640,8 @@ DAILY_SUMMARY_AT=22:00</pre>
 .ptile { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; }
 .ptile b { font-size: 20px; }
 .pcode { font: 700 12px/1 ui-monospace, monospace; padding: 3px 6px; border-radius: 6px; background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); color: var(--p-primary-color); }
+.addon-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 6px 0 12px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, #d97706 10%, transparent); }
+.addon-total b { font-size: 1.15rem; margin-right: 10px; }
+.opt-type { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; margin-left: 6px; background: color-mix(in srgb, var(--p-primary-color) 14%, transparent); color: var(--p-primary-color); }
+.opt-type.addon { background: color-mix(in srgb, #d97706 16%, transparent); color: #b45309; }
 </style>
