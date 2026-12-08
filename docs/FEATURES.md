@@ -109,7 +109,13 @@ Turn on **Café mode** for a store (Stores page). Then:
 
 - **Drink options** (Catalogue → Drink options): groups like *Size* (Small / Medium +0.50 / Large +1.00),
   *Sugar* (0–100%), *Ice*, *Milk* (Oat +0.60), *Extras* (up to 3). Each group is required or optional, choose-one or
-  choose-several, with a default. Attach groups to drinks on the Products page (also a photo URL for the POS tile).
+  choose-several, with a default. Each group has a **type**, and the page shows them in three sections:
+  - **Size**: the drink's size (only one size group); its prices are set per store group and partner.
+  - **Modifier · no price**: how the drink is made (sugar, ice). It has no price box and never changes the price.
+  - **Add-on · extra charge**: extras the customer pays for (milk, extra shot, syrup).
+
+  At the till the options show in that order, with an **Add-ons · extra charge** heading. The Reports page shows each
+  group's type and the number of add-ons sold with the extra charged. Attach groups to drinks on the Products page (also a photo URL for the POS tile).
 - **POS**: tapping or scanning a drink opens its options with the price; add a note for the barista ("very hot").
   Choose **Takeaway** or **Dine-in** (+ table number). The server checks the options (required groups, limits,
   options that belong to the drink) and prices them, so totals always match.

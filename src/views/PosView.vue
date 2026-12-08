@@ -123,6 +123,7 @@ function optionPriceFor(item: CatalogItem, o: ChosenOption) {
   const own = rows.find((r) => r.optionId === o.id);
   if (own) return Number(own.price);
   const g = optionGroups.value.find((x) => x.options.some((y) => y.id === o.id));
+  if (g?.type === 'MODIFIER') return 0;
   if (!g || rows.some((r) => r.groupId === g.id)) return Number(o.price);
   return Number(g.options.find((y) => y.id === o.id)!.priceDelta);
 }

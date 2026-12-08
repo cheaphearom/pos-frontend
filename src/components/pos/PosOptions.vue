@@ -4,12 +4,20 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { money } from '@/utils/format';
 
-export interface OptionGroup { id: string; name: string; minSelect: number; maxSelect: number; options: { id: string; name: string; priceDelta: string; isDefault: boolean }[] }
-export interface ChosenOption { id: string; group: string; option: string; price: string }
+export interface OptionGroup { id: string; name: string; type?: 'SIZE' | 'MODIFIER' | 'ADDON'; minSelect: number; maxSelect: number; options: { id: string; name: string; priceDelta: string; isDefault: boolean }[] }
+export interface ChosenOption { id: string; group: string; type?: string; option: string; price: string }
 
 const props = defineProps<{ product: { name: string; price: string; unit: string } | null; groups: OptionGroup[]; currency: string }>();
 const emit = defineEmits<{ add: [{ modifiers: ChosenOption[]; quantity: number; note: string }] }>();
 const visible = defineModel<boolean>('visible', { default: false });
+
+const ORDER = ['SIZE', 'MODIFIER', 'ADDON'];
+/** Size first, then modifiers (no price), then add-ons (extra charge) */
+const sorted = computed(() => [...props.groups].sort((a, b) => ORDER.indexOf(a.type ?? 'MODIFIER') - ORDER.indexOf(b.type ?? 'MODIFIER')));
+const firstAddon = computed(() => sorted.value.find((g) => g.type === 'ADDON')?.id);
+const hasOthers = computed(() => sorted.value.some((g) => g.type !== 'ADDON'));
+/** A modifier (sugar, ice) never changes the price */
+const priceOf = (g: OptionGroup, o: { priceDelta: string }) => (g.type === 'MODIFIER' ? '0' : o.priceDelta);
 
 const picked = reactive<Record<string, string[]>>({});
 const quantity = ref(1);
@@ -35,7 +43,7 @@ const missing = computed(() => props.groups.filter((g) => (picked[g.id]?.length 
 const chosen = computed<ChosenOption[]>(() =>
   props.groups.flatMap((g) => (picked[g.id] ?? []).map((id) => {
     const o = g.options.find((x) => x.id === id)!;
-    return { id: o.id, group: g.name, option: o.name, price: o.priceDelta };
+    return { id: o.id, group: g.name, type: g.type, option: o.name, price: priceOf(g, o) };
   })),
 );
 const unit = computed(() => Number(props.product?.price ?? 0) + chosen.value.reduce((s, o) => s + Number(o.price), 0));
@@ -51,17 +59,20 @@ function add() {
 <template>
   <Dialog v-model:visible="visible" :header="product?.name" modal :style="{ width: '620px' }" :breakpoints="{ '680px': '100vw' }">
     <div class="opts">
-      <section v-for="g in groups" :key="g.id" class="grp" :class="{ miss: tried && missing.includes(g) }">
+      <template v-for="g in sorted" :key="g.id">
+      <div v-if="g.id === firstAddon && hasOthers" class="sec" data-test="addons-head">Add-ons <span class="small muted">· extra charge</span></div>
+      <section class="grp" :class="{ miss: tried && missing.includes(g) }" :data-test="`opt-${(g.type ?? 'MODIFIER').toLowerCase()}`">
         <div class="g-head">
           <b>{{ g.name }}</b>
           <span class="small muted">{{ g.minSelect ? 'Required' : 'Optional' }}{{ g.maxSelect > 1 ? ` · up to ${g.maxSelect}` : '' }}</span>
         </div>
         <div class="choices">
           <button v-for="o in g.options" :key="o.id" type="button" class="choice" :class="{ on: picked[g.id]?.includes(o.id) }" @click="toggle(g, o.id)">
-            {{ o.name }}<span v-if="Number(o.priceDelta)" class="delta">{{ Number(o.priceDelta) > 0 ? '+' : '' }}{{ money(o.priceDelta, currency) }}</span>
+            {{ o.name }}<span v-if="Number(priceOf(g, o))" class="delta">{{ Number(priceOf(g, o)) > 0 ? '+' : '' }}{{ money(priceOf(g, o), currency) }}</span>
           </button>
         </div>
       </section>
+      </template>
       <div class="field"><label>Note for the barista</label><InputText v-model="note" maxlength="200" placeholder="e.g. less sweet, very hot" /></div>
       <div class="foot">
         <div class="qty">
@@ -85,6 +96,7 @@ function add() {
 .choice { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 10px; padding: 10px 14px; font: inherit; font-weight: 600; cursor: pointer; min-width: 80px; }
 .choice.on { border-color: var(--p-primary-color); background: color-mix(in srgb, var(--p-primary-color) 14%, var(--surface)); color: var(--p-primary-color); }
 .delta { font-weight: 500; margin-left: 6px; font-size: 13px; }
+.sec { margin-top: 4px; padding-top: 12px; border-top: 1px dashed var(--border); font-weight: 750; }
 .foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .qty { display: flex; align-items: center; gap: 14px; font-size: 20px; }
 </style>
