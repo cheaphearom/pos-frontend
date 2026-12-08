@@ -662,13 +662,21 @@ function hold() {
   notify.success('Sale on hold', 'Recall it from "Held"');
 }
 const heldDlg = ref(false);
-/** Held list tabs: all, dine-in, takeaway (online pickups count as takeaway) */
-const heldTab = ref<'ALL' | 'DINE_IN' | 'TAKEAWAY'>('ALL');
+/** Held list tabs: all, dine-in, takeaway, delivery partner, app pickup */
+type HeldKind = 'DINE_IN' | 'TAKEAWAY' | 'PARTNER' | 'APP';
+const heldTab = ref<'ALL' | HeldKind>('ALL');
+/** Table / number type, used when moving a bill (partner and app bills count as takeaway) */
 const heldType = (h: Cart): 'DINE_IN' | 'TAKEAWAY' => (h.orderType === 'DINE_IN' ? 'DINE_IN' : 'TAKEAWAY');
+const heldKind = (h: Cart): HeldKind => (h.partner ? 'PARTNER' : h.orderType === 'PICKUP' ? 'APP' : heldType(h));
+const heldIn = (h: Cart) => heldTab.value === 'ALL' || heldKind(h) === heldTab.value;
+const heldCount = (k: HeldKind) => held.value.filter((h) => heldKind(h) === k).length;
+const heldIcon: Record<HeldKind, string> = { DINE_IN: 'pi pi-users', TAKEAWAY: 'pi pi-shopping-bag', PARTNER: 'pi pi-car', APP: 'pi pi-globe' };
 const heldTabs = computed(() => [
   { v: 'ALL', l: `All (${held.value.length})` },
-  { v: 'DINE_IN', l: `Dine-in (${held.value.filter((h) => heldType(h) === 'DINE_IN').length})` },
-  { v: 'TAKEAWAY', l: `Takeaway (${held.value.filter((h) => heldType(h) === 'TAKEAWAY').length})` },
+  { v: 'DINE_IN', l: `Dine-in (${heldCount('DINE_IN')})` },
+  { v: 'TAKEAWAY', l: `Takeaway (${heldCount('TAKEAWAY')})` },
+  { v: 'PARTNER', l: `Delivery partner (${heldCount('PARTNER')})` },
+  { v: 'APP', l: `App pickup (${heldCount('APP')})` },
 ]);
 const heldLabel = (h: Cart) => (h.partner ? `${h.partner.code} #${h.partnerOrderNo}` : h.orderType === 'PICKUP' ? 'Pickup' : orderTypeLabel(h.orderType ?? 'TAKEAWAY', h.tableNo));
 /** One held bill opened in full ("Detail") */
@@ -1985,8 +1993,8 @@ async function logout() {
         <SelectButton v-model="heldTab" :options="heldTabs" option-label="l" option-value="v" :allow-empty="false" class="held-tabs" data-test="held-tabs" />
         <p v-if="cart.lines.length" class="small muted" style="margin: 8px 0 0">Recall puts the sale now in the cart on hold first.</p>
         <div class="hlist held-scroll" data-test="held-list">
-          <div v-for="{ h, i, sum, qty: n } in heldView.filter((x) => heldTab === 'ALL' || heldType(x.h) === heldTab)" :key="h.clientRef" class="hrow" data-test="held-card">
-            <span class="lpill" :class="heldType(h) === 'DINE_IN' ? 'dine' : 'take'"><i :class="heldType(h) === 'DINE_IN' ? 'pi pi-users' : 'pi pi-shopping-bag'" /> {{ heldLabel(h) }}</span>
+          <div v-for="{ h, i, sum, qty: n } in heldView.filter((x) => heldIn(x.h))" :key="h.clientRef" class="hrow" data-test="held-card">
+            <span class="lpill" :class="heldKind(h).toLowerCase()" :data-kind="heldKind(h)"><i :class="heldIcon[heldKind(h)]" /> {{ heldLabel(h) }}</span>
             <div class="hwho">
               <b>{{ h.customer ? h.customer.name : 'Walk-in' }}</b>
               <span class="small muted">{{ qty(n) }} item(s) · {{ hhmm(h.heldAt ?? h.startedAt) }} · {{ ago(h.heldAt ?? h.startedAt) }}</span>
@@ -1997,7 +2005,7 @@ async function logout() {
               <Button label="Recall" icon="pi pi-replay" size="small" @click="recall(i)" />
             </div>
           </div>
-          <div v-if="!heldView.some((x) => heldTab === 'ALL' || heldType(x.h) === heldTab)" class="muted c small" style="padding: 16px">No held bills of this type.</div>
+          <div v-if="!heldView.some((x) => heldIn(x.h))" class="muted c small" style="padding: 16px">No held bills of this type.</div>
         </div>
       </template>
     </Dialog>
@@ -2011,7 +2019,7 @@ async function logout() {
             <Tag v-if="h.customer" :value="`${h.customer.points} pts`" severity="secondary" />
           </div>
           <div class="ltags">
-            <span class="lpill" :class="h.orderType === 'DINE_IN' ? 'dine' : 'take'"><i :class="h.orderType === 'DINE_IN' ? 'pi pi-users' : 'pi pi-shopping-bag'" />
+            <span class="lpill" :class="heldKind(h).toLowerCase()"><i :class="heldIcon[heldKind(h)]" />
               {{ heldLabel(h) }}</span>
             <Tag v-if="h.onlineOrderId" value="Online order" severity="info" />
           </div>
@@ -2071,7 +2079,7 @@ async function logout() {
         <div v-else-if="!mergeTargets.length" class="small muted">No other held bills.</div>
         <div v-else class="hlist">
           <button v-for="x in mergeTargets" :key="x.h.clientRef" type="button" class="hrow hpick" data-test="merge-target" @click="mergeHeld(x.h.clientRef)">
-            <span class="lpill" :class="heldType(x.h) === 'DINE_IN' ? 'dine' : 'take'">{{ heldLabel(x.h) }}</span>
+            <span class="lpill" :class="heldKind(x.h).toLowerCase()">{{ heldLabel(x.h) }}</span>
             <span class="hwho small muted">{{ x.h.customer ? x.h.customer.name : 'Walk-in' }} · {{ qty(x.qty) }} item(s)</span>
             <b class="htot num">{{ x.sum ? m(x.sum.total) : '—' }}</b>
           </button>
@@ -2464,7 +2472,10 @@ kbd { font: inherit; font-size: 11px; font-weight: 700; border: 1px solid var(--
 @media (max-width: 560px) { .hrow { flex-wrap: wrap; } .hact { width: 100%; justify-content: flex-end; } }
 .lpill { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; padding: 4px 10px; border-radius: 999px; }
 .lpill.dine { background: color-mix(in srgb, var(--p-primary-color) 14%, var(--surface)); color: var(--p-primary-color); }
-.lpill.take { background: color-mix(in srgb, var(--text-2) 12%, var(--surface)); color: var(--text-2); }
+.lpill.take, .lpill.takeaway { background: color-mix(in srgb, var(--text-2) 12%, var(--surface)); color: var(--text-2); }
+.lpill.dine_in { background: color-mix(in srgb, var(--p-primary-color) 14%, var(--surface)); color: var(--p-primary-color); }
+.lpill.partner { background: color-mix(in srgb, #16a34a 14%, var(--surface)); color: #15803d; }
+.lpill.app { background: color-mix(in srgb, #d97706 14%, var(--surface)); color: #b45309; }
 .litems { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
 .litems td { padding: 7px 6px; border-top: 1px dashed var(--border); vertical-align: top; }
 .litems .lq { width: 48px; font-weight: 800; white-space: nowrap; }

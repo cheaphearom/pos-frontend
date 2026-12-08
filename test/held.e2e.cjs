@@ -137,6 +137,27 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   ok(full3.payments.length === 3 && Math.abs(sum - Number(full3.amountDue)) < 0.001, `3 card payments add up to ${full3.amountDue}`);
   ok(/Split equally · 3 people/.test(full3.note ?? ''), 'sale note says split equally');
 
+  // Held tabs for delivery partner and app pickup bills
+  await pos.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('pos.held:'));
+    const h = JSON.parse(localStorage.getItem(key) ?? '[]');
+    const base = { startedAt: new Date().toISOString(), heldAt: new Date().toISOString(), lines: [], customer: null, tableNo: '', discount: 0, discountPercent: 0, redeemPoints: 0, note: '' };
+    h.push({ ...base, clientRef: 'held-partner-test', orderType: 'TAKEAWAY', partner: { id: 'x', code: 'GRAB', name: 'Grab' }, partnerOrderNo: 'G-881' });
+    h.push({ ...base, clientRef: 'held-app-test', orderType: 'PICKUP', onlineOrderId: 'x' });
+    localStorage.setItem(key, JSON.stringify(h));
+  });
+  await pos.reload(); await pos.waitForSelector('.tile'); await pos.waitForTimeout(800);
+  await openHeld();
+  const tabs = (await pos.locator('[data-test=held-tabs]').textContent()).replace(/\s+/g, ' ');
+  ok(tabs.includes('Delivery partner (1)') && tabs.includes('App pickup (1)') && tabs.includes('Takeaway (0)'), 'tabs: Delivery partner (1), App pickup (1), Takeaway (0): ' + tabs);
+  await pos.locator('[data-test=held-tabs]').getByText('Delivery partner (1)').click(); await pos.waitForTimeout(200);
+  ok(await rows().count() === 1 && (await rows().first().textContent()).includes('GRAB #G-881'), 'Delivery partner tab: GRAB #G-881');
+  await shot(pos, 'h10-held-partner');
+  await pos.locator('[data-test=held-tabs]').getByText('App pickup (1)').click(); await pos.waitForTimeout(200);
+  ok(await rows().count() === 1 && (await rows().first().textContent()).includes('Pickup'), 'App pickup tab: 1 pickup bill');
+  await close();
+  await pos.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('pos.held:')) localStorage.removeItem(k); });
+
   ok(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();
   console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
