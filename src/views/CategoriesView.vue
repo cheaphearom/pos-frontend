@@ -83,13 +83,15 @@ onMounted(load);
         <div class="sub">{{ stats.groups }} groups · {{ stats.categories }} categories · {{ stats.products }} products<template v-if="stats.empty"> · {{ stats.empty }} empty</template></div>
       </div>
       <div class="actions">
-        <IconField><InputIcon class="pi pi-search" /><InputText v-model="q" placeholder="Search categories" /></IconField>
-        <label class="row small hide-empty"><ToggleSwitch v-model="hideEmpty" /> Hide empty</label>
         <Button label="New category" icon="pi pi-plus" @click="open()" />
       </div>
     </div>
     <div class="card">
-      <DataTable :value="listRows" :loading="loading" data-key="id" size="small" :row-class="(r: any) => (r.depth ? 'sub-row' : r.isGroup ? 'group-row' : '')">
+      <div class="toolbar">
+        <IconField><InputIcon class="pi pi-search" /><InputText v-model="q" placeholder="Search categories" /></IconField>
+        <label class="row small hide-empty"><ToggleSwitch v-model="hideEmpty" /> Hide empty</label>
+      </div>
+      <DataTable :value="listRows" :loading="loading" data-key="id" size="small" striped-rows :row-class="(r: any) => (r.depth ? 'sub-row' : r.isGroup ? 'group-row' : '')">
         <template #empty><span class="muted">{{ q ? 'No category matches your search.' : 'No categories yet.' }}</span></template>
         <Column header="Name">
           <template #body="{ data }">

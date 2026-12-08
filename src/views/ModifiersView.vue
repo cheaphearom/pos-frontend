@@ -32,7 +32,10 @@ const TYPES = [
   { value: 'ADDON', label: 'Add-on', title: 'Add-ons · extra charge', hint: 'Extras the customer pays for: milk, extra shot, syrup, toppings.' },
 ] as const;
 const typeOf = (v: string) => TYPES.find((t) => t.value === v) ?? TYPES[1];
-const sections = computed(() => TYPES.map((t) => ({ ...t, list: shown.value.filter((g) => (g.type ?? 'MODIFIER') === t.value) })).filter((x) => x.list.length));
+const typeFilter = ref('ALL');
+const typeFilters = computed(() => [{ l: `All ${groups.value.length}`, v: 'ALL' }, ...TYPES.map((t) => ({ l: `${t.label}s ${groups.value.filter((g) => (g.type ?? 'MODIFIER') === t.value).length}`, v: t.value }))]);
+/** Table rows: sizes first, then modifiers, then add-ons (the order the till shows them) */
+const listRows = computed(() => TYPES.flatMap((t) => (typeFilter.value === 'ALL' || typeFilter.value === t.value ? shown.value.filter((g) => (g.type ?? 'MODIFIER') === t.value) : [])));
 const sizeTaken = computed(() => groups.value.some((g) => g.type === 'SIZE' && g.id !== form.id));
 
 const dlg = ref(false);
@@ -85,40 +88,46 @@ onMounted(load);
     <div class="page-head">
       <div><h1>Drink options</h1><div class="sub"><b>{{ groups.length }}</b> option groups · <b>{{ totalOptions }}</b> options · attach them to drinks on the Products page</div></div>
       <div class="actions">
-        <IconField><InputIcon class="pi pi-search" /><InputText v-model="q" placeholder="Search options" /></IconField>
         <Button v-if="auth.has('catalogue')" label="New option group" icon="pi pi-plus" @click="open()" />
       </div>
     </div>
-    <div v-if="loading && !groups.length" class="muted">Loading…</div>
-    <div v-else-if="!shown.length" class="card muted">{{ q ? 'Nothing matches your search.' : 'No option groups yet.' }}</div>
-    <section v-for="sec in sections" :key="sec.value" class="og-sec" :data-test="`sec-${sec.value.toLowerCase()}`">
-    <h2>{{ sec.title }} <span class="small muted">· {{ sec.hint }}</span></h2>
-    <div class="og-grid">
-      <article v-for="g in sec.list" :key="g.id" class="og-card" :style="{ '--c': nameColor(g.name) }">
-        <header>
-          <span class="ico">{{ initials(g.name) }}</span>
-          <div class="t">
-            <h3>{{ g.name }}</h3>
-            <div class="badges">
-              <span class="b type" :class="g.type?.toLowerCase()">{{ typeOf(g.type).label }}</span>
-              <span class="b" :class="{ req: g.minSelect }">{{ g.minSelect ? 'Required' : 'Optional' }}</span>
-              <span class="b">{{ g.maxSelect > 1 ? `up to ${g.maxSelect}` : 'choose one' }}</span>
+    <div class="card">
+      <div class="toolbar">
+        <IconField><InputIcon class="pi pi-search" /><InputText v-model="q" placeholder="Search options" /></IconField>
+        <SelectButton v-model="typeFilter" :options="typeFilters" option-label="l" option-value="v" :allow-empty="false" data-test="type-filter" />
+      </div>
+      <DataTable :value="listRows" :loading="loading" data-key="id" size="small" striped-rows :row-class="() => (auth.has('catalogue') ? 'clickable' : '')"
+        @row-click="(e: any) => auth.has('catalogue') && !(e.originalEvent.target as HTMLElement).closest('button') && open(e.data)">
+        <template #empty><span class="muted">{{ q ? 'Nothing matches your search.' : 'No option groups yet.' }}</span></template>
+        <Column header="Option group">
+          <template #body="{ data }">
+            <span class="gname" :style="{ '--c': nameColor(data.name) }" :data-test="`og-row-${(data.type ?? 'MODIFIER').toLowerCase()}`">
+              <span class="ico">{{ initials(data.name) }}</span><b class="og-name">{{ data.name }}</b>
+            </span>
+          </template>
+        </Column>
+        <Column header="Type"><template #body="{ data }"><span class="b type" :class="data.type?.toLowerCase()" v-tooltip.top="typeOf(data.type).hint">{{ typeOf(data.type).label }}</span></template></Column>
+        <Column header="Choice">
+          <template #body="{ data }"><span class="b" :class="{ req: data.minSelect }">{{ data.minSelect ? 'Required' : 'Optional' }}</span> <span class="small muted">{{ data.maxSelect > 1 ? `up to ${data.maxSelect}` : 'choose one' }}</span></template>
+        </Column>
+        <Column header="Options">
+          <template #body="{ data }">
+            <div class="chips" :style="{ '--c': nameColor(data.name) }">
+              <span v-for="o in data.options" :key="o.id" class="chip" :class="{ def: o.isDefault }" v-tooltip.top="o.isDefault ? 'Chosen by default' : undefined">
+                {{ o.name }}<b v-if="Number(o.priceDelta)" class="pd">{{ Number(o.priceDelta) > 0 ? '+' : '' }}{{ money(o.priceDelta) }}</b>
+              </span>
             </div>
-          </div>
-          <div v-if="auth.has('catalogue')" class="acts">
-            <Button icon="pi pi-pencil" text rounded size="small" aria-label="Edit" @click="open(g)" />
-            <Button icon="pi pi-trash" text rounded size="small" severity="danger" aria-label="Delete" @click="remove(g)" />
-          </div>
-        </header>
-        <div class="big"><b>{{ g._count.products }}</b> {{ g._count.products === 1 ? 'drink' : 'drinks' }} · {{ g.options.length }} {{ g.options.length === 1 ? 'option' : 'options' }}</div>
-        <div class="chips">
-          <span v-for="o in g.options" :key="o.id" class="chip" :class="{ def: o.isDefault }" v-tooltip.top="o.isDefault ? 'Chosen by default' : undefined">
-            {{ o.name }}<b v-if="Number(o.priceDelta)" class="pd">{{ Number(o.priceDelta) > 0 ? '+' : '' }}{{ money(o.priceDelta) }}</b>
-          </span>
-        </div>
-      </article>
+          </template>
+        </Column>
+        <Column header="Drinks" class="right"><template #body="{ data }"><span class="count" :class="{ zero: !data._count.products }">{{ data._count.products }}</span></template></Column>
+        <Column v-if="auth.has('catalogue')" class="right" style="width: 110px">
+          <template #body="{ data }">
+            <Button icon="pi pi-pencil" text rounded aria-label="Edit" @click="open(data)" />
+            <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Delete" @click="remove(data)" />
+          </template>
+        </Column>
+      </DataTable>
     </div>
-    </section>
     <Dialog v-model:visible="dlg" :header="form.id ? 'Edit option group' : 'New option group'" modal :style="{ width: '560px' }" :breakpoints="{ '600px': '98vw' }">
       <form class="form" @submit.prevent="save">
         <div class="field"><label>Name *</label><InputText v-model="form.name" required maxlength="60" placeholder="e.g. Size, Sugar, Toppings" /></div>
@@ -153,8 +162,8 @@ onMounted(load);
 </template>
 
 <style scoped>
-.og-sec { margin-bottom: 22px; }
-.og-sec h2 { font-size: 1.05rem; margin: 0 0 10px; font-weight: 750; }
+.b { font-size: .72rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--text-2); white-space: nowrap; }
+.b.req { background: color-mix(in srgb, #15803d 14%, transparent); color: #15803d; }
 .b.type { background: color-mix(in srgb, var(--p-primary-color) 14%, transparent); color: var(--p-primary-color); }
 .b.type.addon { background: color-mix(in srgb, #d97706 16%, transparent); color: #b45309; }
 .b.type.size { background: color-mix(in srgb, #7c3aed 14%, transparent); color: #6d28d9; }
@@ -164,26 +173,14 @@ onMounted(load);
 .type-btn.on { border-color: var(--p-primary-color); box-shadow: inset 0 0 0 1px var(--p-primary-color); background: color-mix(in srgb, var(--p-primary-color) 8%, var(--surface)); }
 .type-btn:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 560px) { .types { grid-template-columns: 1fr; } }
-.og-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; align-items: start; }
-.og-card { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); padding: 16px; overflow: hidden; transition: transform .15s ease, box-shadow .15s ease; }
-.og-card::before { content: ''; position: absolute; inset: 0 0 auto; height: 4px; background: var(--c); }
-.og-card:hover { transform: translateY(-2px); box-shadow: 0 6px 22px rgba(15, 23, 42, .12); }
-.og-card header { display: flex; align-items: center; gap: 12px; }
-.ico { flex-shrink: 0; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; color: #fff; background: var(--c); box-shadow: 0 4px 12px color-mix(in srgb, var(--c) 35%, transparent); }
-.t { min-width: 0; flex: 1; }
-.t h3 { margin: 0 0 4px; font-size: 1.05rem; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badges { display: flex; gap: 4px; flex-wrap: wrap; }
-.b { font-size: .72rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--text-2); }
-.b.req { background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); }
-.acts { display: flex; opacity: 0; transition: opacity .15s; }
-.og-card:hover .acts, .acts:focus-within { opacity: 1; }
-.big { margin: 12px 0 10px; color: var(--text-2); font-size: .9rem; }
-.big b { font-size: 1.5rem; font-weight: 800; color: var(--text); margin-right: 2px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; align-content: flex-start; padding-top: 10px; border-top: 1px solid var(--border); }
-.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; font-size: 13px; background: var(--surface); }
+.gname { display: inline-flex; align-items: center; gap: 10px; }
+.ico { flex-shrink: 0; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-weight: 800; font-size: .85rem; color: #fff; background: var(--c); }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; font-size: 12.5px; background: var(--surface); }
 .chip.def { background: var(--c); border-color: var(--c); color: #fff; }
-.pd { font-size: 11.5px; font-weight: 800; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
+.pd { font-size: 11px; font-weight: 800; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
 .chip.def .pd { background: rgba(255, 255, 255, .25); color: #fff; }
-@media (hover: none) { .acts { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .og-card, .og-card:hover { transition: none; transform: none; } }
+.count { font-weight: 700; }
+.count.zero { color: var(--text-3); font-weight: 500; }
+:deep(tr.clickable) { cursor: pointer; }
 </style>

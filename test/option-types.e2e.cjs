@@ -29,13 +29,16 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   // ── Admin: Drink options page
   const adm = await newPage();
   await login(adm, 'admin@pos.local');
-  await adm.goto(W + '/modifiers'); await adm.waitForSelector('.og-card'); await adm.waitForTimeout(500);
-  const sec = async (t) => (await adm.locator(`[data-test=sec-${t}] .og-card h3`).allInnerTexts()).map((x) => x.trim());
+  await adm.goto(W + '/modifiers'); await adm.waitForSelector('.og-name'); await adm.waitForTimeout(500);
+  const sec = async (t) => (await adm.locator(`[data-test=og-row-${t}] .og-name`).allInnerTexts()).map((x) => x.trim());
   const [sizes, mods, adds] = [await sec('size'), await sec('modifier'), await sec('addon')];
   ok(sizes.join() === 'Size', `Size section: ${sizes.join(', ')}`);
   ok(mods.includes('Sugar') && mods.includes('Ice') && !mods.includes('Milk'), `Modifiers section: ${mods.join(', ')}`);
   ok(adds.includes('Milk') && adds.includes('Extras'), `Add-ons section: ${adds.join(', ')}`);
-  ok((await adm.locator('[data-test=sec-addon] .b.type', { hasText: 'Add-on' }).count()) === adds.length, 'each add-on card has its "Add-on" badge');
+  ok((await adm.locator('.p-datatable-tbody tr', { has: adm.locator('[data-test=og-row-addon]') }).locator('.b.type', { hasText: 'Add-on' }).count()) === adds.length, 'each add-on row has its "Add-on" badge');
+  await adm.locator('[data-test=type-filter]').getByText(/^Add-ons/).click(); await adm.waitForTimeout(200);
+  ok((await adm.locator('.og-name').allInnerTexts()).map((x) => x.trim()).join() === adds.join(), 'type filter "Add-ons" shows only the add-ons');
+  await adm.locator('[data-test=type-filter]').getByText(/^All/).click(); await adm.waitForTimeout(200);
   await shot(adm, 'ot-1-sections');
 
   await adm.getByRole('button', { name: 'New option group' }).click(); await adm.waitForTimeout(300);
