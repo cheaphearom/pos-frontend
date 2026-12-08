@@ -8,6 +8,7 @@ import { usePagedList } from '@/composables/usePagedList';
 import { useApp } from '@/stores/app';
 import { useAuth } from '@/stores/auth';
 import PriceHistoryDialog from '@/components/PriceHistoryDialog.vue';
+import SaleTypePrices from '@/components/SaleTypePrices.vue';
 import { money, qty } from '@/utils/format';
 import { categoryColor, initials } from '@/utils/colors';
 
@@ -90,6 +91,8 @@ function initPartners(pp: { partners: PartnerCol[]; rows: { partnerId: string; g
 const cell = (partnerId: string, groupId: string) => partnerCells[pkey(partnerId, groupId)];
 /** The walk-in price in a group (its own or the normal one), shown in the partner inputs when empty */
 const walkInPrice = (g: GroupRow) => g.price ?? form.sellPrice ?? 0;
+// ── Prices per sale type (dine-in, take-away, app): its own component, saved after the group prices
+const stPrices = ref<InstanceType<typeof SaleTypePrices> | null>(null);
 /** The group of the store chosen at the top of the admin portal */
 const hereGroup = computed(() => groupRows.value.find((g) => g.groupId === (app.currentStore as any)?.groupId) ?? null);
 
@@ -376,6 +379,8 @@ async function save() {
           ? { partnerId: p.id, groupId: g.groupId, sizes: sizes.value.map((o) => ({ optionId: o.id, price: c.sizes[o.id] ?? null })) }
           : { partnerId: p.id, groupId: g.groupId, price: c.price });
       if (prow.length) await api.put(`/delivery-partners/products/${pid}`, { rows: prow });
+      // dine-in / take-away / app prices (empty = the group's walk-in price at the time of saving)
+      if (id && stPrices.value) await stPrices.value.save();
     }
     // the photo: upload the new one, or remove the uploaded one
     if (photo.file) await api.upload(`/products/${pid}/image`, photo.file);
@@ -635,6 +640,8 @@ onMounted(async () => {
           <span v-if="partnerCols.length" class="hint">Delivery partners (GRAB…): empty = the group's walk-in price. A partner order at the POS uses the partner's price in the store's group.</span>
           <div class="row small" style="gap: 14px"><RouterLink to="/store-groups">Manage store groups</RouterLink><RouterLink to="/delivery-partners">Delivery partners</RouterLink></div>
         </div>
+        <SaleTypePrices v-if="canPrice && !form.isIngredient && form.id && !loadingStores" ref="stPrices" :key="form.id" :product-id="form.id" :currency="cur" :here-group-id="(app.currentStore as any)?.groupId" />
+        <div v-else-if="canPrice && !form.isIngredient && !form.id" class="field"><label>Price by sale type</label><span class="hint">Save the product first, then set its dine-in, take-away and app prices.</span></div>
         <div class="field"><label>Description</label><Textarea v-model="form.description" rows="2" auto-resize /></div>
         <div v-if="!form.isIngredient" class="field">
           <label>Drink options <span class="hint">(customer chooses at the POS, in this order)</span></label>

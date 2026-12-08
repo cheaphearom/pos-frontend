@@ -339,6 +339,13 @@ Prices are not set per store. Each product has a **normal price**, and the produ
 - one column per **delivery partner** in each group: the price of that partner's orders. Empty = the group's price.
 - for products with sizes, one row per size.
 
+**Price by sale type** (below the table, once the product is saved): for each store group, the price for **Dine-in**,
+**Take-away** and **App** orders, with each size and add-on (e.g. dine-in $2.50, take-away $2.40, app $2.60; oat milk
++0.60 in the shop, +0.80 in the app). An empty box = the walk-in price, shown in grey. Sugar, ice and other modifiers
+have no row: they are always free. At the POS the cart uses the price of the order type and is priced again when the
+cashier switches between Takeaway and Dine-in; online orders use the App price; delivery partner orders keep the
+partner's price. A store without a kitchen has no order type and sells at the walk-in price.
+
 **Change prices** (select products → bulk) raises or lowers prices by % or $, or sets them, for the normal price, one
 store group, or one delivery partner in a group, now or at a set time (**Scheduled price changes**).
 When a store joins a group with different prices, the Store groups page shows them and lets you keep the store's prices.
