@@ -12,7 +12,7 @@ import { useNotify } from '@/composables/useNotify';
 import { nameColor } from '@/utils/colors';
 import { businessDay, date, money } from '@/utils/format';
 
-type Partner = { id: string; code: string; name: string; isActive: boolean; sortOrder: number; sales: number; prices: number };
+type Partner = { id: string; code: string; name: string; isActive: boolean; sortOrder: number; sales: number; prices: number; unlisted: number; groups: { id: string; code: string; name: string }[] };
 type Balance = {
   partnerId: string; commissionPercent: number; orders: number; owed: number; commission: number; netDue: number;
   paid: number; balance: number; payouts: number; lastPaidOn: string | null;
@@ -21,6 +21,7 @@ type Payout = { id: string; amount: number; paidOn: string; reference: string | 
 
 const notify = useNotify();
 const partners = ref<Partner[]>([]);
+const allGroups = ref<{ id: string; code: string; name: string }[]>([]);
 const balances = ref<Record<string, Balance>>({});
 const loading = ref(false);
 const bal = (p: Partner) => balances.value[p.id];
@@ -29,17 +30,18 @@ const totalDue = computed(() => Object.values(balances.value).reduce((s, b) => s
 async function load() {
   loading.value = true;
   try {
-    const [list, b] = await Promise.all([api.get<Partner[]>('/delivery-partners'), api.get<Balance[]>('/delivery-partners/balances')]);
+    const [list, b, sg] = await Promise.all([api.get<Partner[]>('/delivery-partners'), api.get<Balance[]>('/delivery-partners/balances'), api.get<{ groups: { id: string; code: string; name: string }[] }>('/store-groups')]);
     partners.value = list;
+    allGroups.value = sg.groups;
     balances.value = Object.fromEntries(b.map((x) => [x.partnerId, x]));
   } catch (e) { notify.error(e); } finally { loading.value = false; }
 }
 
 const dlg = ref(false);
-const form = reactive({ id: '', code: '', name: '', sortOrder: 0, commissionPercent: 0 as number | null });
+const form = reactive({ id: '', code: '', name: '', sortOrder: 0, commissionPercent: 0 as number | null, groupIds: [] as string[] });
 const saving = ref(false);
 function open(p?: Partner) {
-  Object.assign(form, { id: p?.id ?? '', code: p?.code ?? '', name: p?.name ?? '', sortOrder: p?.sortOrder ?? partners.value.length, commissionPercent: p ? bal(p)?.commissionPercent ?? 0 : 0 });
+  Object.assign(form, { id: p?.id ?? '', code: p?.code ?? '', name: p?.name ?? '', sortOrder: p?.sortOrder ?? partners.value.length, commissionPercent: p ? bal(p)?.commissionPercent ?? 0 : 0, groupIds: allGroups.value.map((g) => g.id) });
   dlg.value = true;
 }
 async function save() {
@@ -51,7 +53,7 @@ async function save() {
   try {
     const body = { code, name: form.name.trim(), sortOrder: form.sortOrder || 0, commissionPercent: form.commissionPercent || 0 };
     if (form.id) await api.patch(`/delivery-partners/${form.id}`, body);
-    else await api.post('/delivery-partners', body);
+    else await api.post('/delivery-partners', { ...body, groupIds: form.groupIds });
     notify.success(form.id ? 'Partner saved' : 'Partner added',
       before !== undefined && before !== body.commissionPercent ? `${code}: new orders use ${body.commissionPercent}% commission; orders already made keep ${before}%` : `${code} · ${body.name}`);
     dlg.value = false;
@@ -146,6 +148,13 @@ onMounted(load);
           <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Edit" v-tooltip.top="'Code, name, commission, order'" data-test="partner-edit" @click="open(p)" />
           <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Delete" :disabled="p.sales > 0" v-tooltip.top="p.sales ? 'Has orders: turn it off instead' : 'Delete'" @click="remove(p)" />
         </div>
+        <div class="where" data-test="partner-groups">
+          <span class="small muted"><i class="pi pi-sitemap" /> Store groups:</span>
+          <span v-for="g in p.groups" :key="g.id" class="gtag" v-tooltip.top="g.name">{{ g.code }}</span>
+          <span v-if="!p.groups.length" class="gtag none">None: no store takes its orders</span>
+          <RouterLink to="/store-groups" class="small">Change</RouterLink>
+          <RouterLink v-if="p.unlisted" :to="{ path: '/products', query: { notOn: p.id } }" class="small" data-test="partner-unlisted">· not sold: {{ p.unlisted }} (product × group)</RouterLink>
+        </div>
         <div v-if="bal(p)" class="settle" data-test="partner-balance">
           <div><span class="small muted">Balance due</span><b class="num" :class="{ neg: bal(p).balance < 0 }">{{ money(bal(p).balance) }}</b></div>
           <div class="small muted grow">
@@ -166,6 +175,13 @@ onMounted(load);
           <label for="p-comm">Commission</label>
           <InputNumber input-id="p-comm" v-model="form.commissionPercent" :min="0" :max="100" :max-fraction-digits="2" suffix=" %" data-test="partner-commission" />
           <small class="muted">The partner keeps this % of what it pays for each order (total incl. tax). A change applies to new orders only.</small>
+        </div>
+        <div v-if="!form.id && allGroups.length" class="field">
+          <label>Store groups</label>
+          <div class="gchecks" data-test="partner-group-checks">
+            <label v-for="g in allGroups" :key="g.id" class="row small"><Checkbox v-model="form.groupIds" :value="g.id" /> <b>{{ g.code }}</b> {{ g.name }}</label>
+          </div>
+          <small class="muted">The stores of the ticked groups take its orders. Change it later on the Store groups page.</small>
         </div>
         <div class="field"><label for="p-order">Order on the POS</label><InputNumber input-id="p-order" v-model="form.sortOrder" :min="0" :max="9999" show-buttons /></div>
         <div class="row" style="justify-content: flex-end">
@@ -206,6 +222,10 @@ onMounted(load);
 </template>
 
 <style scoped>
+.where { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.gtag { font-size: .75rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--text-2); border: 1px solid var(--border); }
+.gtag.none { color: #b45309; border-color: color-mix(in srgb, #d97706 40%, transparent); }
+.gchecks { display: grid; gap: 6px; }
 .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; margin-top: 14px; }
 .partner { display: flex; flex-direction: column; gap: 10px; }
 .partner .top { display: flex; align-items: center; gap: 10px; }

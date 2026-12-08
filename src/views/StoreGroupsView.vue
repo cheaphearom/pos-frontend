@@ -11,11 +11,15 @@ import RadioButton from 'primevue/radiobutton';
 import { nameColor } from '@/utils/colors';
 
 type GStore = { id: string; code: string; name: string; isActive: boolean; groupId: string | null; oldStorePrices: number };
-type Group = { id: string; code: string; name: string; note: string | null; priceCount: number; stores: GStore[] };
+type Group = { id: string; code: string; name: string; note: string | null; priceCount: number; partnerIds: string[]; stores: GStore[] };
+type Partner = { id: string; code: string; name: string; isActive: boolean };
 type Diff = { productId: string; sku: string; name: string; store: string; group: string; keep: 'GROUP' | 'STORE' };
 
 const notify = useNotify();
 const groups = ref<Group[]>([]);
+const partners = ref<Partner[]>([]);
+/** The partners a group works with, in the partners' order */
+const partnersOf = (g: Group) => partners.value.filter((p) => g.partnerIds?.includes(p.id));
 const ungrouped = ref<GStore[]>([]);
 const loading = ref(false);
 const allStores = computed(() => [...groups.value.flatMap((g) => g.stores), ...ungrouped.value].sort((a, b) => a.code.localeCompare(b.code)));
@@ -25,7 +29,8 @@ const oldPriceStores = computed(() => ungrouped.value.filter((s) => s.oldStorePr
 async function load() {
   loading.value = true;
   try {
-    const r = await api.get<{ groups: Group[]; ungrouped: GStore[] }>('/store-groups');
+    const [r, ps] = await Promise.all([api.get<{ groups: Group[]; ungrouped: GStore[] }>('/store-groups'), api.get<Partner[]>('/delivery-partners')]);
+    partners.value = ps;
     groups.value = r.groups;
     ungrouped.value = r.ungrouped;
   } catch (e) { notify.error(e); } finally { loading.value = false; }
@@ -33,10 +38,11 @@ async function load() {
 
 // ── New / rename a group
 const dlg = ref(false);
-const form = reactive({ id: '', code: '', name: '', note: '' });
+const form = reactive({ id: '', code: '', name: '', note: '', partnerIds: [] as string[] });
 const saving = ref(false);
 function openGroup(g?: Group) {
-  Object.assign(form, { id: g?.id ?? '', code: g?.code ?? '', name: g?.name ?? '', note: g?.note ?? '' });
+  // a new group starts with every active partner (untick the ones it does not use)
+  Object.assign(form, { id: g?.id ?? '', code: g?.code ?? '', name: g?.name ?? '', note: g?.note ?? '', partnerIds: g ? [...g.partnerIds] : partners.value.filter((p) => p.isActive).map((p) => p.id) });
   dlg.value = true;
 }
 async function saveGroup() {
@@ -45,7 +51,7 @@ async function saveGroup() {
   if (form.name.trim().length < 2) return notify.error('Type the group name');
   saving.value = true;
   try {
-    const body = { code, name: form.name.trim(), note: form.note.trim() || null };
+    const body = { code, name: form.name.trim(), note: form.note.trim() || null, partnerIds: form.partnerIds };
     if (form.id) await api.patch(`/store-groups/${form.id}`, body);
     else await api.post('/store-groups', body);
     notify.success(form.id ? 'Group saved' : 'Group created', body.name);
@@ -150,6 +156,12 @@ onMounted(load);
           </span>
           <span v-if="!g.stores.length" class="muted small">No stores yet</span>
         </div>
+        <div class="partners" data-test="group-partners">
+          <span class="small muted"><i class="pi pi-truck" /> Delivery partners:</span>
+          <span v-for="p in partnersOf(g)" :key="p.id" class="ptag" :class="{ off: !p.isActive }" v-tooltip.top="p.isActive ? p.name : `${p.name} (turned off)`">{{ p.code }}</span>
+          <span v-if="!partnersOf(g).length" class="ptag none">No delivery</span>
+          <button type="button" class="link small" data-test="group-partners-edit" @click="openGroup(g)">Change</button>
+        </div>
         <Select :model-value="pick[g.id] ?? null" :options="storeOptions(g)" option-label="label" option-value="id" placeholder="+ Add a store" filter
           size="small" class="add" data-test="group-add" @update:model-value="addStore(g, $event)" />
       </div>
@@ -177,6 +189,16 @@ onMounted(load);
           <small class="muted">Short code for the group, shown on reports and price lists.</small></div>
         <div class="field"><label for="g-name">Name *</label><InputText id="g-name" v-model="form.name" maxlength="80" placeholder="e.g. City stores" /></div>
         <div class="field"><label for="g-note">Note</label><InputText id="g-note" v-model="form.note" maxlength="200" placeholder="e.g. Phnom Penh shops" /></div>
+        <div class="field">
+          <label>Delivery partners</label>
+          <div v-if="partners.length" class="pchecks" data-test="group-partner-checks">
+            <label v-for="p in partners" :key="p.id" class="pcheck" :class="{ on: form.partnerIds.includes(p.id) }">
+              <Checkbox v-model="form.partnerIds" :value="p.id" :input-id="`gp-${p.code}`" />
+              <span><b>{{ p.code }}</b> {{ p.name }}<span v-if="!p.isActive" class="muted small"> · off</span></span>
+            </label>
+          </div>
+          <small class="muted">{{ partners.length ? 'The group\'s stores take orders only from the ticked partners. None ticked: no delivery orders.' : 'No delivery partners yet: add them on the Delivery partners page.' }}</small>
+        </div>
         <div class="row" style="justify-content: flex-end">
           <Button label="Cancel" text severity="secondary" @click="dlg = false" />
           <Button type="submit" label="Save" icon="pi pi-check" :loading="saving" data-test="group-save" />
@@ -229,6 +251,14 @@ onMounted(load);
 .g-title { flex: 1; min-width: 0; }
 .g-name { font-size: 17px; }
 .g-code { font: 600 12px/1 ui-monospace, monospace; padding: 3px 6px; border-radius: 6px; background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); color: var(--p-primary-color); vertical-align: 2px; }
+.partners { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 4px; }
+.ptag { font-size: .75rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); color: var(--p-primary-color); }
+.ptag.off { opacity: .55; text-decoration: line-through; }
+.ptag.none { background: var(--bg); color: var(--text-3); }
+.link { background: none; border: 0; padding: 0 4px; color: var(--p-primary-color); cursor: pointer; font: inherit; text-decoration: underline; }
+.pchecks { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
+.pcheck { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+.pcheck.on { border-color: var(--p-primary-color); background: color-mix(in srgb, var(--p-primary-color) 6%, var(--surface)); }
 .code-in { text-transform: uppercase; font-family: ui-monospace, monospace; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 14px; }

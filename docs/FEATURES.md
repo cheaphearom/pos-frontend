@@ -82,6 +82,16 @@ No promotions, coupons or member points on partner orders (the partner sets the 
 a member, coupon or points already on the cart, and **Add member** / **F4** are not offered. The server applies the
 same rule. Manual discounts follow the usual cashier limits.
 
+**Which partners and which products.**
+- Each store group has its own delivery partners (**Store groups** page: the "Delivery partners" line on each group,
+  **Change** to tick them). A till only offers its group's partners; a group with none ticked has no **Delivery**
+  button. A store without a group offers every partner.
+- A product can be **not sold** on a partner in a group: untick ☑ next to the partner's price in the product window,
+  or tick products on the Products list and use **Delivery partner** (one group, or every group of that partner). On
+  that partner's orders the product is hidden from the grid and refused if scanned; walk-in and the other partners
+  still sell it, and its partner prices are kept. Switching a cart that holds it to that partner is refused until it
+  is removed. This is the permanent menu setting; **Delivery sold out** stays the quick switch for today.
+
 **At the till (delivery partners).**
 - **Same order number twice**: refused when the cashier confirms the order number, not at payment. Offline, the till
   checks its own sales waiting to upload and the partner orders it made in the last 3 days.

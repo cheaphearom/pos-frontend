@@ -27,6 +27,8 @@ export interface CatalogItem {
   partnerPrices?: { partnerId: string; price: string | null; optionPrices: OwnOption[] }[];
   /** Sold out for delivery partner orders in this store (kept for walk-in customers) */
   partnerSoldOut?: boolean;
+  /** Delivery partners that do not sell it in this store's group (hidden on their orders) */
+  partnerUnlisted?: string[];
   /** Dine-in / take-away / app prices in this store's group: price null = the walk-in price; own size / add-on rows */
   saleTypePrices?: { saleType: SaleType; price: string | null; optionPrices: OwnOption[] }[];
 }
@@ -35,7 +37,11 @@ export interface CatalogItem {
 export type SaleType = 'DINE_IN' | 'TAKEAWAY' | 'APP';
 
 /** A delivery partner (Grab, foodpanda...) the cashier can take orders for */
-export interface Partner { id: string; code: string; name: string; isActive: boolean }
+export interface Partner {
+  id: string; code: string; name: string; isActive: boolean;
+  /** This store's group works with the partner (false: the till does not offer it) */
+  available?: boolean;
+}
 
 interface Saved { serverTime: string; products: CatalogItem[]; partners?: Partner[] }
 
