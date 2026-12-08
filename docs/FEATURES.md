@@ -76,7 +76,7 @@ Orders that come in through a delivery app are rung up at the POS like a sale, a
 
 Prices: **partner price in the store's group → store group price → normal price**. They are set on the product screen
 (see *Prices* below). Partner orders work offline too: the partner list and prices are in the POS's saved catalogue.
-Held carts keep the partner.
+Held carts keep the partner. The Held list has tabs: All, Dine-in, Takeaway, Delivery partner and App pickup (BROWN App online orders).
 
 No promotions, coupons or member points on partner orders (the partner sets the price): choosing **Delivery** removes
 a member, coupon or points already on the cart, and **Add member** / **F4** are not offered. The server applies the
