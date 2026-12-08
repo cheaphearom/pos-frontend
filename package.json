@@ -13,6 +13,7 @@
     "test:monitor": "node test/monitor.e2e.cjs",
     "test:option-types": "node test/option-types.e2e.cjs",
     "test:sale-type-prices": "node test/sale-type-prices.e2e.cjs",
+    "test:group-partners": "node test/group-partners.e2e.cjs",
     "check:shared": "node scripts/check-shared.mjs",
     "deploy": "npm run build && wrangler deploy"
   },

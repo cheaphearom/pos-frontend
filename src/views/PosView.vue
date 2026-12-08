@@ -110,7 +110,10 @@ function onOptionsChosen(e: { modifiers: ChosenOption[]; quantity: number; note:
 const sameOptions = (a?: ChosenOption[], b?: ChosenOption[]) => (a ?? []).map((x) => x.id).join() === (b ?? []).map((x) => x.id).join();
 
 // ───────────── Delivery partner orders (Grab, foodpanda...) ─────────────
-const activePartners = computed(() => catalog.partners.value.filter((p) => p.isActive));
+/** The partners this store takes orders from: turned on, and its store group works with them */
+const activePartners = computed(() => catalog.partners.value.filter((p) => p.isActive && p.available !== false));
+/** The partner does not sell this product in this store's group */
+const notOnPartner = (p: CatalogItem, partnerId = cart.partner?.id) => !!partnerId && !!p.partnerUnlisted?.includes(partnerId);
 /**
  * The sale type whose prices the cart uses (the server's rule): app orders (online), dine-in, take-away. None for
  * delivery partner orders (the partner's prices) or in a store without a kitchen (no order type).
@@ -238,6 +241,8 @@ async function confirmPartner() {
   if (!no) return notify.error(`Type the ${p.code} order number`);
   const kept = cart.lines.filter((l) => catalog.items.value.find((x) => x.id === l.productId)?.partnerSoldOut).map((l) => l.name);
   if (kept.length) return notify.error(`Sold out for delivery partners: ${[...new Set(kept)].join(', ')}. Remove them from the cart first.`);
+  const off = cart.lines.filter((l) => { const x = catalog.items.value.find((y) => y.id === l.productId); return x && notOnPartner(x, p.id); }).map((l) => l.name);
+  if (off.length) return notify.error(`Not sold on ${p.code}: ${[...new Set(off)].join(', ')}. Remove them from the cart first.`);
   // the same partner order must not be rung up twice (offline too: this till's own sales are checked)
   if (!(cart.partner?.id === p.id && (cart.partnerOrderNo ?? '').trim().toLowerCase() === no.toLowerCase())) {
     checkingPartnerNo.value = true;
@@ -272,6 +277,7 @@ function clearPartner() {
 }
 
 function addProduct(p0: CatalogItem, quantity = 1) {
+  if (cart.partner && notOnPartner(p0)) return notify.error(`${p0.name} is not sold on ${cart.partner.code}`);
   if (cart.partner && p0.partnerSoldOut) return notify.error(`${p0.name} is sold out for delivery partners: kept for walk-in customers`);
   const p = forPartner(p0);
   if (p.modifierGroupIds?.length && optionGroups.value.length) {
@@ -403,7 +409,11 @@ function pickCategory(id: string | null) {
   subCategory.value = null;
 }
 const searchEl = ref<HTMLInputElement | null>(null);
-const results = computed(() => catalog.search(search.value, filterIds.value, 60));
+// on a partner order, the products the partner does not sell here are hidden
+const results = computed(() => {
+  const r = catalog.search(search.value, filterIds.value, cart.partner ? 120 : 60);
+  return cart.partner ? r.filter((p) => !notOnPartner(p)).slice(0, 60) : r;
+});
 const selected = ref(-1);
 const focusSearch = () => nextTick(() => searchEl.value?.focus());
 // On-screen keyboard for tills without a keyboard: types into the search box
@@ -2294,7 +2304,7 @@ async function logout() {
 .tools :deep(.p-button) { border-radius: 9px; }
 .shift-chip :deep(.p-button-label) { white-space: nowrap; }
 
-.body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 430px; }
+.body { flex: 1; min-height: 0; display: grid; /* products 60% | cart 40% (the cart never narrower than 360px) */ grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr); }
 
 /* Products */
 .catalog-panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 14px; gap: 10px; }
@@ -2479,7 +2489,6 @@ kbd { font: inherit; font-size: 11px; font-weight: 700; border: 1px solid var(--
   .tools :deep(.p-button-label) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .tools :deep(.p-button) { padding-inline: 9px; }
   .who { display: none; }
-  .body { grid-template-columns: 1fr 390px; }
 }
 @media (max-width: 900px) {
   .pos-screen { height: auto; min-height: 100vh; }
