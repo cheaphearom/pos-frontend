@@ -29,7 +29,7 @@ import { connectQz, listPrinters, loadPrinters, printSlips, qzState, savePrinter
 import ManagerApproval from '@/components/ManagerApproval.vue';
 import RegisterReport from '@/components/RegisterReport.vue';
 import { useNotify } from '@/composables/useNotify';
-import { useCatalog, type CatalogItem } from '@/pos/catalog';
+import { useCatalog, type CatalogItem, type SaleType } from '@/pos/catalog';
 import { isNetworkError, online } from '@/pos/network';
 import { PricingError, priceCart, pointsValue } from '@/pos/pricing';
 import { applyPromotions, type PromoRule } from '@shared/promotions';
@@ -111,12 +111,27 @@ const sameOptions = (a?: ChosenOption[], b?: ChosenOption[]) => (a ?? []).map((x
 
 // ───────────── Delivery partner orders (Grab, foodpanda...) ─────────────
 const activePartners = computed(() => catalog.partners.value.filter((p) => p.isActive));
-/** The product as a partner order sells it: the partner's price and size / option prices in this store's group */
+/**
+ * The sale type whose prices the cart uses (the server's rule): app orders (online), dine-in, take-away. None for
+ * delivery partner orders (the partner's prices) or in a store without a kitchen (no order type).
+ */
+const saleType = computed<SaleType | null>(() => {
+  if (cart.partner) return null;
+  if (cart.onlineOrderId) return 'APP';
+  if (!store.value?.hasKitchen) return null;
+  return (cart.orderType ?? 'TAKEAWAY') === 'DINE_IN' ? 'DINE_IN' : (cart.orderType ?? 'TAKEAWAY') === 'TAKEAWAY' ? 'TAKEAWAY' : null;
+});
+/**
+ * The product as this cart sells it. Partner order: the partner's price and size / option prices in this store's
+ * group. Otherwise the sale type's (dine-in $2.50, take-away $2.40, app $2.60). Without one: the walk-in price.
+ */
 function forPartner(p: CatalogItem, partnerId = cart.partner?.id): CatalogItem {
-  const pp = partnerId ? p.partnerPrices?.find((x) => x.partnerId === partnerId) : undefined;
+  const pp = partnerId ? p.partnerPrices?.find((x) => x.partnerId === partnerId) : saleType.value ? p.saleTypePrices?.find((x) => x.saleType === saleType.value) : undefined;
   if (!pp) return p;
   return { ...p, price: pp.price ?? p.price, optionPrices: partnerOptions(p.optionPrices, pp.optionPrices) };
 }
+// dine-in / take-away / app have their own prices: price the cart again when the order type changes
+watch(saleType, (t, was) => { if (t !== was) repriceCart(); });
 /** An option's price for the product (its own row, else the option's normal price; kept as it was when not offered) */
 function optionPriceFor(item: CatalogItem, o: ChosenOption) {
   const rows = item.optionPrices ?? [];
@@ -127,7 +142,7 @@ function optionPriceFor(item: CatalogItem, o: ChosenOption) {
   if (!g || rows.some((r) => r.groupId === g.id)) return Number(o.price);
   return Number(g.options.find((y) => y.id === o.id)!.priceDelta);
 }
-/** Prices every line again: after choosing or removing a partner */
+/** Prices every line again: after choosing or removing a partner, or changing dine-in / take-away */
 function repriceCart() {
   for (const l of cart.lines) {
     const p = catalog.items.value.find((x) => x.id === l.productId);
@@ -1543,7 +1558,7 @@ async function logout() {
             <span v-else class="tile-ini" aria-hidden="true" :data-ini="initials(localName(p as any))" />
             <span class="name">{{ localName(p as any) }}<i v-if="p.modifierGroupIds?.length" class="pi pi-sliders-h opt-mark" v-tooltip="'Has options'" /></span>
             <span v-if="cart.partner && p.partnerSoldOut" class="price">Not for delivery</span>
-            <span v-else class="price">{{ m(cart.partner ? forPartner(p).price : p.price) }}</span>
+            <span v-else class="price">{{ m(cart.partner || saleType ? forPartner(p).price : p.price) }}</span>
             <span class="meta">
               <span class="mono">{{ p.sku }}</span>
               <span v-if="p.trackStock" class="stock" :class="{ neg: Number(p.stock) <= 0, low: Number(p.stock) > 0 && Number(p.stock) <= 5 }">{{ qty(p.stock) }} {{ p.unit }}</span>
@@ -1570,7 +1585,7 @@ async function logout() {
               <i class="pi pi-shopping-bag" /><span>Takeaway</span>
               <b v-if="!cart.partner && cart.orderType === 'TAKEAWAY' && cart.tableNo" class="ot-table">#{{ cart.tableNo }}</b>
             </button>
-            <button v-if="store?.hasKitchen" type="button" class="ot-btn" :class="{ on: !cart.partner && cart.orderType === 'DINE_IN' }" :aria-pressed="!cart.partner && cart.orderType === 'DINE_IN'" @click="openTable">
+            <button v-if="store?.hasKitchen" type="button" class="ot-btn" :class="{ on: !cart.partner && cart.orderType === 'DINE_IN' }" :aria-pressed="!cart.partner && cart.orderType === 'DINE_IN'" data-test="ot-dinein" @click="openTable">
               <i class="pi pi-users" /><span>Dine-in</span>
               <b v-if="!cart.partner && cart.orderType === 'DINE_IN' && cart.tableNo" class="ot-table">Table {{ cart.tableNo }}</b>
               <i v-else-if="!cart.partner && cart.orderType === 'DINE_IN'" class="pi pi-pencil ot-edit" aria-hidden="true" />

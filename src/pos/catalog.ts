@@ -27,7 +27,12 @@ export interface CatalogItem {
   partnerPrices?: { partnerId: string; price: string | null; optionPrices: OwnOption[] }[];
   /** Sold out for delivery partner orders in this store (kept for walk-in customers) */
   partnerSoldOut?: boolean;
+  /** Dine-in / take-away / app prices in this store's group: price null = the walk-in price; own size / add-on rows */
+  saleTypePrices?: { saleType: SaleType; price: string | null; optionPrices: OwnOption[] }[];
 }
+
+/** How the customer buys: each can have its own price in a store group */
+export type SaleType = 'DINE_IN' | 'TAKEAWAY' | 'APP';
 
 /** A delivery partner (Grab, foodpanda...) the cashier can take orders for */
 export interface Partner { id: string; code: string; name: string; isActive: boolean }
