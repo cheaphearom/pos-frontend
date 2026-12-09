@@ -1,6 +1,7 @@
 <!-- Copyright (c) 2026 Chea Phearom. All rights reserved. Proprietary and confidential: see the LICENSE file. -->
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { api } from '@/api/client';
 import DateRange from '@/components/DateRange.vue';
 import SimpleChart from '@/components/SimpleChart.vue';
@@ -15,6 +16,19 @@ const auth = useAuth();
 const notify = useNotify();
 const f = reactive({ from: businessDay(29) as string | null, to: businessDay(0) as string | null, scope: 'store' as 'store' | 'all', groupBy: 'day' });
 const loading = ref(false);
+/** Report section filter: each part of the page belongs to one group; "All sections" shows every part. Kept in the address (?tab=). */
+const TABS = [
+  { v: 'all', l: 'All sections' }, { v: 'sales', l: 'Sales' }, { v: 'products', l: 'Products' }, { v: 'partners', l: 'Delivery partners' },
+  { v: 'staff', l: 'Staff & control' }, { v: 'stock', l: 'Stock & kitchen' }, { v: 'marketing', l: 'Marketing' },
+] as const;
+type Tab = (typeof TABS)[number]['v'];
+const route = useRoute();
+const router = useRouter();
+const tab = ref<Tab>(TABS.some((t) => t.v === route.query.tab) ? (route.query.tab as Tab) : 'all');
+watch(tab, (v) => router.replace({ query: { ...route.query, tab: v === 'all' ? undefined : v } }));
+const show = (g: Tab) => tab.value === 'all' || tab.value === g;
+/** Two sections side by side when both show, else the one that shows takes the full width */
+const pair = (a: Tab, b: Tab) => (show(a) && show(b) ? 'grid grid-2 mt' : 'mt');
 const r = reactive<Record<string, any>>({});
 const cur = computed(() => app.currentStore?.currency ?? 'USD');
 const m = (v: any) => money(v, cur.value);
@@ -224,6 +238,9 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
       <DateRange v-model:from="f.from" v-model:to="f.to" />
       <SelectButton v-if="app.stores.length > 1" v-model="f.scope" :options="[{ l: 'This store', v: 'store' }, { l: 'All stores', v: 'all' }]" option-label="l" option-value="v" :allow-empty="false" />
       <Select v-model="f.groupBy" :options="[{ l: 'By day', v: 'day' }, { l: 'By week', v: 'week' }, { l: 'By month', v: 'month' }, { l: 'By store', v: 'store' }]" option-label="l" option-value="v" />
+      <Select v-model="tab" :options="[...TABS]" option-label="l" option-value="v" scroll-height="22rem" class="report-section" data-test="report-section" aria-label="Report section">
+        <template #value="{ value }"><i class="pi pi-filter" /> {{ TABS.find((t) => t.v === value)?.l }}</template>
+      </Select>
       <i v-if="loading" class="pi pi-spin pi-spinner muted" />
     </div>
 
@@ -241,7 +258,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
           <div class="small"><span v-if="change(r.summary.totals.refunds, prevTotals?.refunds, false)" :class="change(r.summary.totals.refunds, prevTotals?.refunds, false)!.cls" class="chg">{{ change(r.summary.totals.refunds, prevTotals?.refunds, false)!.text }}</span> <span class="muted">tax collected {{ m(r.summary.totals.tax) }}</span></div></div>
       </div>
 
-      <div class="card mt">
+      <div v-if="show('sales')" class="card mt" data-test="net-sales">
         <div class="row" style="justify-content: space-between"><h3>Net sales {{ f.groupBy === 'store' ? 'by store' : 'by ' + f.groupBy }}</h3><Button label="CSV" icon="pi pi-download" size="small" text @click="exportSummary" /></div>
         <SimpleChart :type="f.groupBy === 'day' && r.summary.data.length > 20 ? 'line' : 'bar'" :labels="r.summary.data.map((x: any) => keyLabel(x.key))" :values="r.summary.data.map((x: any) => x.net)" :format="m" :height="280" />
         <DataTable :value="r.summary.data" size="small" class="mt" scrollable scroll-height="320px">
@@ -258,7 +275,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </DataTable>
       </div>
 
-      <div class="card mt" data-test="busy-hours">
+      <div v-if="show('sales')" class="card mt" data-test="busy-hours">
         <div class="row" style="justify-content: space-between; flex-wrap: wrap"><h3>Busy hours</h3>
           <span v-if="busiest" class="small muted">Busiest hour: <b>{{ busiest.hour }}</b> · busiest slot: <b>{{ busiest.slot }}</b> ({{ busiest.slotAvg.toFixed(1) }} sales on average)</span></div>
         <template v-if="byHour.length">
@@ -280,7 +297,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         <span v-else class="muted">No sales in this period</span>
       </div>
 
-      <div class="card mt" data-test="categories">
+      <div v-if="show('products')" class="card mt" data-test="categories">
         <div class="row" style="justify-content: space-between"><h3>Sales by category</h3><Button label="CSV" icon="pi pi-download" size="small" text :disabled="!r.categories.data.length" @click="exportCategories" /></div>
         <template v-if="r.categories.data.length">
           <SimpleChart horizontal :labels="r.categories.data.map((x: any) => x.name)" :values="r.categories.data.map((x: any) => x.revenue)" :format="m" :height="Math.max(120, r.categories.data.length * 36)" />
@@ -298,7 +315,8 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         <span v-else class="muted">No sales in this period</span>
       </div>
 
-      <div v-if="r.partners?.totals?.length" class="card mt" data-test="partners-report">
+      <div v-if="show('partners') && tab === 'partners' && !r.partners?.totals?.length" class="card mt muted" data-test="partners-empty">No delivery partner orders in this period.</div>
+      <div v-if="show('partners') && r.partners?.totals?.length" class="card mt" data-test="partners-report">
         <div class="row" style="justify-content: space-between"><h3>Delivery partners</h3><Button label="CSV" icon="pi pi-download" size="small" text @click="exportPartners" /></div>
         <p class="muted small" style="margin: 0 0 8px">Orders entered at the POS for each partner. "Partner owes" = paid by partner (incl. tax), after refunds; "Net due" = that minus the partner's commission: check it against the partner's settlement. Balances and payouts: Delivery partners page.</p>
         <div class="partner-tiles">
@@ -321,8 +339,8 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </DataTable>
       </div>
 
-      <div class="grid grid-2 mt">
-        <div class="card" data-test="order-types">
+      <div v-if="show('sales') || show('products')" :class="pair('sales', 'products')">
+        <div v-if="show('sales')" class="card" data-test="order-types">
           <h3>Order type</h3>
           <template v-if="r.orderTypes.data.length">
             <div class="bars">
@@ -342,7 +360,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
           </template>
           <span v-else class="muted">No sales in this period</span>
         </div>
-        <div class="card" data-test="options">
+        <div v-if="show('products')" class="card" data-test="options">
           <div class="row" style="justify-content: space-between"><h3>Sizes and drink options</h3><Button label="CSV" icon="pi pi-download" size="small" text :disabled="!r.options.data.length" @click="exportOptions" /></div>
           <span v-if="!r.options.data.length" class="muted">No sizes or options sold in this period</span>
           <div v-if="r.options.addons?.quantity" class="addon-total" data-test="addon-total">
@@ -372,7 +390,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </div>
       </div>
 
-      <div v-if="r.options.sizes.length" class="card mt" data-test="sizes-per-drink">
+      <div v-if="show('products') && r.options.sizes.length" class="card mt" data-test="sizes-per-drink">
         <h3>Sizes per drink</h3>
         <DataTable :value="r.options.sizes" size="small" scrollable scroll-height="360px">
           <Column field="name" header="Drink" />
@@ -381,7 +399,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </DataTable>
       </div>
 
-      <div class="card mt" data-test="control">
+      <div v-if="show('staff')" class="card mt" data-test="control">
         <div class="row" style="justify-content: space-between; flex-wrap: wrap">
           <h3>Control: discounts, refunds and voids</h3>
           <Button label="CSV" icon="pi pi-download" size="small" text :disabled="!r.control.events.length" @click="exportControl" />
@@ -421,7 +439,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </template>
       </div>
 
-      <div class="card mt" data-test="slow-movers">
+      <div v-if="show('products')" class="card mt" data-test="slow-movers">
         <div class="row" style="justify-content: space-between"><h3>Slow movers</h3><Button label="CSV" icon="pi pi-download" size="small" text :disabled="!r.slow.data.length" @click="exportSlow" /></div>
         <p class="small muted" style="margin: 0 0 8px">Products this store sells that sold the least in the period, and the money waiting on the shelf. Think of a promotion, a better place, ordering less, or stopping them.</p>
         <DataTable :value="r.slow.data" size="small" scrollable scroll-height="380px">
@@ -435,8 +453,8 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </DataTable>
       </div>
 
-      <div class="grid grid-2 mt">
-        <div class="card">
+      <div v-if="show('products') || show('sales')" :class="pair('products', 'sales')">
+        <div v-if="show('products')" class="card" data-test="top-products">
           <div class="row" style="justify-content: space-between"><h3>Top products</h3><Button label="CSV" icon="pi pi-download" size="small" text @click="exportTop" /></div>
           <DataTable :value="r.top.data" size="small" scrollable scroll-height="360px">
             <template #empty><span class="muted">No data</span></template>
@@ -447,7 +465,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
             <Column header="Profit" class="right"><template #body="{ data }">{{ m(data.profit) }}</template></Column>
           </DataTable>
         </div>
-        <div class="card">
+        <div v-if="show('sales')" class="card" data-test="payment-methods">
           <h3>Payment methods</h3>
           <SimpleChart horizontal :labels="r.payments.data.map((x: any) => humanize(x.method))" :values="r.payments.data.map((x: any) => x.amount)" :format="m" :height="Math.max(120, r.payments.data.length * 44)" />
           <DataTable :value="r.payments.data" size="small" class="mt">
@@ -458,8 +476,8 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </div>
       </div>
 
-      <div class="grid grid-2 mt">
-        <div class="card">
+      <div v-if="show('sales') || show('staff')" :class="pair('sales', 'staff')">
+        <div v-if="show('sales')" class="card" data-test="profit">
           <h3>Profit</h3>
           <DataTable :value="r.profit.data" size="small" scrollable scroll-height="320px">
             <template #empty><span class="muted">No data</span></template>
@@ -470,7 +488,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
             <Column header="Margin" class="right"><template #body="{ data }">{{ data.marginPercent }}%</template></Column>
           </DataTable>
         </div>
-        <div class="card">
+        <div v-if="show('staff')" class="card" data-test="cashiers">
           <h3>Cashiers</h3>
           <DataTable :value="r.cashiers.data" size="small">
             <template #empty><span class="muted">No data</span></template>
@@ -482,7 +500,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </div>
       </div>
 
-      <div class="card mt">
+      <div v-if="show('stock')" class="card mt" data-test="ingredients">
         <div class="row" style="justify-content: space-between"><h3>Ingredients used</h3><span class="muted small">total {{ m(r.ingredients.data.reduce((s: number, x: any) => s + x.cost, 0)) }}</span></div>
         <DataTable :value="r.ingredients.data" size="small" scrollable scroll-height="320px">
           <template #empty><span class="muted">No recipe ingredients used in this period</span></template>
@@ -492,7 +510,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </DataTable>
       </div>
 
-      <div class="card mt">
+      <div v-if="show('stock')" class="card mt" data-test="production">
         <div class="row" style="justify-content: space-between"><h3>Bakery production and waste</h3><span class="muted small">made {{ m(r.production.totals.productionCost) }} · wasted <b class="neg">{{ m(r.production.totals.wasteCost) }}</b></span></div>
         <DataTable :value="r.production.data" size="small" scrollable scroll-height="320px">
           <template #empty><span class="muted">Nothing baked or written off in this period</span></template>
@@ -510,7 +528,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </div>
       </div>
 
-      <div class="card mt">
+      <div v-if="show('marketing')" class="card mt" data-test="wallet">
         <h3>Wallet cards</h3>
         <div class="grid grid-4">
           <div><div class="muted">Held by customers now</div><div class="big num">{{ m(r.wallet.outstanding) }}</div><div class="small muted">money you owe on {{ r.wallet.activeCards }} active cards</div></div>
@@ -524,8 +542,8 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </DataTable>
       </div>
 
-      <div class="grid grid-2 mt">
-        <div class="card">
+      <div v-if="show('marketing')" class="grid grid-2 mt">
+        <div class="card" data-test="coupons">
           <h3>Coupons</h3>
           <DataTable :value="r.cv.coupons" size="small">
             <template #empty><span class="muted">No coupons used in this period</span></template>
@@ -534,7 +552,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
             <Column header="Discount given" class="right"><template #body="{ data }">{{ m(data.discount) }}</template></Column>
           </DataTable>
         </div>
-        <div class="card">
+        <div class="card" data-test="vouchers">
           <h3>Gift vouchers</h3>
           <dl class="kv">
             <dt>Sold in period</dt><dd>{{ r.cv.vouchers.soldInPeriod.count }} · {{ m(r.cv.vouchers.soldInPeriod.value) }}</dd>
@@ -545,7 +563,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </div>
       </div>
 
-      <div class="card mt">
+      <div v-if="show('marketing')" class="card mt" data-test="promotions">
         <h3>Promotions</h3>
         <DataTable :value="r.promotions.data" size="small">
           <template #empty><span class="muted">No promotion was used in this period</span></template>
@@ -557,8 +575,8 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
         </DataTable>
       </div>
 
-      <div class="grid grid-2 mt">
-        <div class="card">
+      <div v-if="show('marketing') || show('stock')" :class="pair('marketing', 'stock')">
+        <div v-if="show('marketing')" class="card" data-test="loyalty">
           <h3>Loyalty</h3>
           <dl class="kv">
             <dt>Sales to members</dt><dd>{{ r.loyalty.totals.memberSales }} of {{ r.loyalty.totals.allSales }} ({{ r.loyalty.totals.allSales ? ((r.loyalty.totals.memberSales / r.loyalty.totals.allSales) * 100).toFixed(0) : 0 }}%)</dd>
@@ -572,7 +590,7 @@ watch(() => [f.from, f.to, f.scope, f.groupBy], load);
             <Column header="Spent" class="right"><template #body="{ data }">{{ m(data.spent) }}</template></Column>
           </DataTable>
         </div>
-        <div class="card">
+        <div v-if="show('stock')" class="card" data-test="stock-value">
           <h3>Stock value now</h3>
           <DataTable :value="r.stock" size="small">
             <Column header="Store"><template #body="{ data }"><b>{{ data.code }}</b> {{ data.name }}</template></Column>
@@ -613,6 +631,8 @@ DAILY_SUMMARY_AT=22:00</pre>
 </template>
 
 <style scoped>
+.report-section { min-width: 200px; }
+.report-section .pi-filter { font-size: 12px; margin-right: 4px; color: var(--text-2); }
 .big { font-size: 24px; font-weight: 650; margin: 4px 0; }
 .chg { font-weight: 700; margin-right: 4px; }
 .heat { overflow-x: auto; }
