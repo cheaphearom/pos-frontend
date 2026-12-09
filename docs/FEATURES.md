@@ -427,3 +427,18 @@ The shared rounding rules are in `pos-backend src/sales/cash.ts` (used by both t
   and failed logins; click a row for the details. Entries are never edited.
 
 Demo PINs: manager.pp **2580**, manager.sr **1397**, admin **9024**.
+
+## Reports section filter
+
+The Reports page has a **section** drop-down next to the other filters, so a long page can be read one part at a
+time. The four total cards (net sales, transactions, gross profit, refunds) stay on top for every choice.
+
+- **All sections**: every section, as before.
+- **Sales**: net sales by day / week / month / store, busy hours, order type, payment methods, profit.
+- **Products**: sales by category, sizes and drink options, sizes per drink, top products, slow movers.
+- **Delivery partners**: orders, partner owes, commission and net due (or "no partner orders" for the period).
+- **Staff & control**: discounts, refunds, voids and wrong PINs; cashiers.
+- **Stock & kitchen**: ingredients used, bakery production and waste, stock value now.
+- **Marketing**: wallet cards, coupons, gift vouchers, promotions, loyalty.
+
+The choice is kept in the address (`/reports?tab=staff`), so a link or a reload opens the same section.
