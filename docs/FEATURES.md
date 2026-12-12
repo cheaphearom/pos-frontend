@@ -342,6 +342,21 @@ chooses which store you are working in. When stores are in zones, the picker lis
 | Delivery partners | Grab, foodpanda… (code, name, on/off, order, commission %), balance due per partner, payouts | super admin, admins with the pricing permission |
 | Integrations | API keys and webhooks with delivery log, test and retry | super admin |
 
+### Product window
+
+The **New / Edit product** popup keeps the basics on one screen: SKU, barcode, names, category, unit, cost, selling price,
+description, the stores it is sold in, and the switches. The long parts are cards at the bottom; each opens its own popup
+on top:
+
+| Card | Popup | Saved |
+|---|---|---|
+| Prices by store group & delivery partner | the group / partner / size price table; the card shows "changed" until saved | with the product's **Save** (press **Done** to go back) |
+| Price by sale type | dine-in, take-away and app prices per group, with add-ons (existing products only) | its own **Save** in the popup |
+| Drink options | which option sets (size, sugar, milk…) the drink offers | with the product's **Save** |
+| Photo | upload, replace or remove the photo | with the product's **Save** |
+
+Ingredients show no cards.
+
 ### Prices
 
 Prices are not set per store. Each product has a **normal price**, and the product screen's price table has:

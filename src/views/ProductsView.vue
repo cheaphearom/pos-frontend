@@ -143,6 +143,41 @@ const cell = (partnerId: string, groupId: string) => partnerCells[pkey(partnerId
 const walkInPrice = (g: GroupRow) => g.price ?? form.sellPrice ?? 0;
 // ── Prices per sale type (dine-in, take-away, app): its own component, saved after the group prices
 const stPrices = ref<InstanceType<typeof SaleTypePrices> | null>(null);
+const stSaving = ref(false);
+/** Sale type prices load and save on their own (the product must be saved): Save in their popup */
+async function saveSaleType() {
+  if (!stPrices.value) return;
+  stSaving.value = true;
+  try {
+    if (await stPrices.value.save()) notify.success('Sale type prices saved', form.name);
+    sec.value = null;
+  } catch (e) { notify.error(e); } finally { stSaving.value = false; }
+}
+function closeSaleType() {
+  if (stPrices.value?.changed && !confirm('Close without saving the sale type prices you changed?')) return;
+  sec.value = null;
+}
+
+// ── The product popup's sections (each opens in a popup on top)
+const sec = ref<null | 'prices' | 'saletype' | 'options' | 'photo'>(null);
+const pricesChanged = computed(() => groupRows.value.some((g) => (sized.value ? groupSizesChanged(g) : groupChanged(g))) || Object.values(partnerCells).some((c) => cellSig(c) !== c.was));
+const priceSummary = computed(() => {
+  if (loadingStores.value) return 'Loading…';
+  if (!groupRows.value.length) return 'No store groups yet';
+  const own = groupRows.value.filter((g) => (sized.value ? sizes.value.some((o) => g.sizes?.[o.id] != null) : g.price !== null)).length;
+  const partnerOwn = Object.values(partnerCells).filter((c) => c.sold && (c.price !== null || Object.values(c.sizes).some((x) => x !== null))).length;
+  const unsold = Object.values(partnerCells).filter((c) => !c.sold).length;
+  return [
+    `${groupRows.value.length} group(s)`,
+    sized.value ? `size prices in ${own}` : own ? `${own} with their own price` : 'all at the selling price',
+    partnerOwn && `${partnerOwn} partner price(s)`,
+    unsold && `${unsold} not sold on a partner`,
+  ].filter(Boolean).join(' · ');
+});
+const optionSummary = computed(() => {
+  const names = form.modifierGroupIds.map((id) => modifierGroups.value.find((m) => m.id === id)?.name).filter(Boolean);
+  return names.length ? names.join(', ') : 'None';
+});
 /** The group of the store chosen at the top of the admin portal */
 const hereGroup = computed(() => groupRows.value.find((g) => g.groupId === (app.currentStore as any)?.groupId) ?? null);
 
@@ -372,6 +407,7 @@ function openNew(ingredient = false) {
   }).catch(() => {});
   resetPhoto();
   dupFrom.value = '';
+  sec.value = null;
   dialog.value = true;
 }
 async function edit(p: Product) {
@@ -399,6 +435,7 @@ async function edit(p: Product) {
     madeInHouse: !!(p as any).madeInHouse, batchYield: Number((p as any).batchYield ?? 1), shelfLifeHours: (p as any).shelfLifeHours ?? null,
   });
   Object.assign(pack, { size: null, price: null });
+  sec.value = null;
   dialog.value = true;
   return loaded;
 }
@@ -439,8 +476,6 @@ async function save() {
           ...((c.was ? soldSig(c) : !c.sold) && { sold: c.sold }),
         }));
       if (prow.length) await api.put(`/delivery-partners/products/${pid}`, { rows: prow });
-      // dine-in / take-away / app prices (empty = the group's walk-in price at the time of saving)
-      if (id && stPrices.value) await stPrices.value.save();
     }
     // the photo: upload the new one, or remove the uploaded one
     if (photo.file) await api.upload(`/products/${pid}/image`, photo.file);
@@ -694,73 +729,33 @@ onMounted(async () => {
             <div class="row"><InputNumber v-model="pack.size" placeholder="Pack size" :min="0" fluid /><InputNumber v-model="pack.price" placeholder="Pack price" :min="0" :min-fraction-digits="2" fluid /></div>
           </div>
         </div>
-        <!-- Prices per store group: empty = the normal selling price. Drinks with sizes: the full price of each size. -->
-        <div v-if="canPrice && !form.isIngredient && (groupRows.length || loadingStores)" class="field" data-test="group-prices">
-          <label>Price by store group <span class="hint">({{ sized ? 'full price of each size; empty = not offered' : 'empty = the selling price above' }})</span></label>
-          <div class="gp">
-            <table>
-              <thead><tr><th>Group</th><th v-if="!sized" class="r">{{ partnerCols.length ? 'Walk-in' : 'Price' }}</th>
-                <th v-for="p in (sized ? [] : partnerCols)" :key="p.id" class="r partner-h" :class="{ off: !p.isActive }" :title="p.name">{{ p.code }}</th>
-                <th v-for="o in (sized ? sizes : [])" :key="o.id" class="r">{{ o.name }}</th></tr></thead>
-              <tbody>
-                <tr v-if="sized" class="normal"><td class="muted">Normal <span class="small">(no group)</span></td><td v-for="o in sizes" :key="o.id" class="r muted">{{ normalSizes[o.id] != null ? money(normalSizes[o.id]!, cur) : '—' }}</td></tr>
-                <tr v-for="g in groupRows" :key="g.groupId" :class="{ here: g === hereGroup }" data-test="group-price-row">
-                  <td><b>{{ g.name }}</b> <span class="small muted">{{ g.stores }} store(s)</span><Tag v-if="g === hereGroup" :value="app.currentStore?.code" severity="info" class="here-tag" /></td>
-                  <td v-if="!sized" class="r"><InputNumber v-model="g.price" :placeholder="money(form.sellPrice || 0, cur)" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :input-id="'gp-' + g.groupId" /></td>
-                  <td v-for="p in (sized ? [] : partnerCols)" :key="p.id" class="r partner-c" data-test="partner-price-cell">
-                    <div v-if="cell(p.id, g.groupId)" class="pcell" :class="{ unsold: !cell(p.id, g.groupId).sold }">
-                      <InputNumber v-model="cell(p.id, g.groupId).price" :placeholder="cell(p.id, g.groupId).sold ? money(walkInPrice(g), cur) : '—'" :disabled="!cell(p.id, g.groupId).sold" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :input-id="`pp-${p.code}-${g.groupId}`" :aria-label="`${p.code} price in ${g.name}`" />
-                      <label class="sold-l" :for="`ps-${p.code}-${g.groupId}`">
-                        <Checkbox v-model="cell(p.id, g.groupId).sold" binary :input-id="`ps-${p.code}-${g.groupId}`" :aria-label="`${p.code} sells it in ${g.name}`" data-test="partner-sold" />
-                        {{ cell(p.id, g.groupId).sold ? 'sold' : 'not sold' }}
-                      </label>
-                    </div>
-                    <span v-else class="muted small" v-tooltip.top="`${g.name} does not work with ${p.code}`" data-test="partner-no-group">—</span>
-                  </td>
-                  <td v-for="o in (sized ? sizes : [])" :key="o.id" class="r"><InputNumber v-model="g.sizes![o.id]" placeholder="—" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" /></td>
-                </tr>
-                <template v-if="sized">
-                  <template v-for="g in groupRows" :key="'pp' + g.groupId">
-                    <tr v-for="p in partnerCols.filter((x) => cell(x.id, g.groupId))" :key="p.id + g.groupId" class="partner-r" :class="{ unsold: !cell(p.id, g.groupId).sold }" data-test="partner-size-row">
-                      <td><Checkbox v-model="cell(p.id, g.groupId).sold" binary :aria-label="`${p.code} sells it in ${g.name}`" v-tooltip.top="cell(p.id, g.groupId).sold ? `Sold on ${p.code} (untick: not on ${p.code} in ${g.name})` : `Not sold on ${p.code} in ${g.name}`" data-test="partner-sold" />
-                        <span class="pcode" :class="{ off: !p.isActive }">{{ p.code }}</span> <span class="small muted">{{ g.name }}</span><span v-if="!cell(p.id, g.groupId).sold" class="small nsold"> · not sold</span></td>
-                      <td v-for="o in sizes" :key="o.id" class="r"><InputNumber v-model="cell(p.id, g.groupId).sizes[o.id]" :disabled="!cell(p.id, g.groupId).sold" :placeholder="g.sizes?.[o.id] != null ? money(g.sizes[o.id]!, cur) : '—'" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :aria-label="`${p.code} ${o.name} in ${g.name}`" /></td>
-                    </tr>
-                  </template>
-                </template>
-              </tbody>
-            </table>
-          </div>
-          <span v-if="partnerCols.length" class="hint">Delivery partners (GRAB…): empty = the group's walk-in price. A partner order at the POS uses the partner's price in the store's group. Untick ☑ = not sold on that partner in that group. — = the group does not work with the partner.</span>
-          <div class="row small" style="gap: 14px"><RouterLink to="/store-groups">Manage store groups</RouterLink><RouterLink to="/delivery-partners">Delivery partners</RouterLink></div>
-        </div>
-        <SaleTypePrices v-if="canPrice && !form.isIngredient && form.id && !loadingStores" ref="stPrices" :key="form.id" :product-id="form.id" :currency="cur" :here-group-id="(app.currentStore as any)?.groupId" />
-        <div v-else-if="canPrice && !form.isIngredient && !form.id" class="field"><label>Price by sale type</label><span class="hint">Save the product first, then set its dine-in, take-away and app prices.</span></div>
         <div class="field"><label>Description</label><Textarea v-model="form.description" rows="2" auto-resize /></div>
-        <div v-if="!form.isIngredient" class="field">
-          <label>Drink options <span class="hint">(customer chooses at the POS, in this order)</span></label>
-          <MultiSelect v-model="form.modifierGroupIds" :options="modifierGroups" option-label="name" option-value="id" display="chip" placeholder="None" />
-        </div>
-        <div v-if="!form.isIngredient" class="field">
-          <label>Photo <span class="hint">(POS tile and online menu)</span></label>
-          <div class="photo-row">
-            <div class="photo-box">
-              <img v-if="photoShown && !badImg.has(photoShown)" :src="photoShown" alt="" @error="badImg.add(photoShown)" />
-              <span v-else class="ini" :style="{ '--c': catColor(form.categoryId) }">{{ initials(form.name || '?') }}</span>
-            </div>
-            <div class="photo-act">
-              <input ref="fileInput" type="file" accept="image/*" hidden data-test="photo-file" @change="choosePhoto" />
-              <div class="row" style="gap: 6px; flex-wrap: wrap">
-                <Button :label="photoShown ? 'Change photo' : 'Upload photo'" icon="pi pi-upload" size="small" severity="secondary" :loading="photo.busy" @click="fileInput?.click()" />
-                <Button v-if="photoShown" label="Remove" icon="pi pi-trash" size="small" text severity="danger" @click="removePhoto" />
-                <Button :label="photo.link ? 'Hide link' : 'Use a link instead'" size="small" text severity="secondary" @click="photo.link = !photo.link" />
-              </div>
-              <span class="hint">JPG, PNG or WebP, from the computer or the phone's camera. Made smaller (800 px) before upload.
-                <b v-if="photo.file"> New photo ready ({{ Math.max(1, Math.round(photo.file.size / 1024)) }} KB): saved with Save.</b>
-                <b v-else-if="photo.remove && photo.original"> Photo removed when you Save.</b></span>
-              <InputText v-if="photo.link" v-model="form.imageUrl" placeholder="https://…/latte.jpg" @input="typedLink" />
-            </div>
-          </div>
+        <!-- The long parts open in their own popup on top of this one -->
+        <div v-if="!form.isIngredient" class="secs" data-test="product-sections">
+          <button v-if="canPrice" type="button" class="sec" data-test="sec-prices" aria-label="Prices by store group and delivery partner" @click="sec = 'prices'">
+            <i class="pi pi-sitemap sec-ico" />
+            <span class="sec-txt"><b>Prices by store group &amp; delivery partner</b><span class="small muted">{{ priceSummary }}</span></span>
+            <Tag v-if="pricesChanged" value="changed" severity="warn" />
+            <span class="sec-go">Edit <i class="pi pi-angle-right" /></span>
+          </button>
+          <button v-if="canPrice" type="button" class="sec" :disabled="!form.id" data-test="sec-saletype" aria-label="Price by sale type" @click="sec = 'saletype'">
+            <i class="pi pi-shopping-bag sec-ico" />
+            <span class="sec-txt"><b>Price by sale type</b><span class="small muted">{{ form.id ? 'Dine-in, take-away and app prices, with add-ons' : 'Save the product first, then set its dine-in, take-away and app prices' }}</span></span>
+            <span class="sec-go">{{ form.id ? 'Edit' : '' }} <i v-if="form.id" class="pi pi-angle-right" /></span>
+          </button>
+          <button type="button" class="sec" data-test="sec-options" aria-label="Drink options" @click="sec = 'options'">
+            <i class="pi pi-sliders-v sec-ico" />
+            <span class="sec-txt"><b>Drink options</b><span class="small muted">{{ optionSummary }}</span></span>
+            <span class="sec-go">Edit <i class="pi pi-angle-right" /></span>
+          </button>
+          <button type="button" class="sec" data-test="sec-photo" aria-label="Photo" @click="sec = 'photo'">
+            <span class="sec-thumb">
+              <img v-if="photoShown && !badImg.has(photoShown)" :src="photoShown" alt="" />
+              <i v-else class="pi pi-image" />
+            </span>
+            <span class="sec-txt"><b>Photo</b><span class="small muted">{{ photo.file ? 'New photo, saved with Save' : photo.remove && photo.original ? 'Removed when you Save' : photoShown ? 'POS tile and online menu' : 'No photo yet' }}</span></span>
+            <span class="sec-go">Edit <i class="pi pi-angle-right" /></span>
+          </button>
         </div>
         <div class="row" style="gap: 24px; flex-wrap: wrap">
           <label class="row"><ToggleSwitch v-model="form.isIngredient" /> Ingredient (used in recipes, not sold)</label>
@@ -783,10 +778,102 @@ onMounted(async () => {
         </div>
       </form>
     </Dialog>
+
+    <!-- Product sections, each in a popup on top of the product popup. Changes are kept in the product and saved with its Save. -->
+    <Dialog :visible="sec === 'prices'" :header="`Prices: ${form.name || 'new product'}`" modal :style="{ width: '880px' }" :breakpoints="{ '940px': '98vw' }" data-test="dlg-prices" @update:visible="(v) => !v && (sec = null)">
+                  <div class="field" data-test="group-prices">
+            <span class="hint">({{ sized ? 'full price of each size; empty = not offered' : 'empty = the selling price above' }})</span>
+            <div v-if="loadingStores" class="small muted">Loading the prices…</div>
+            <div v-else-if="!groupRows.length" class="small muted">No store groups yet: create them on the Store groups page.</div>
+            <div v-else class="gp">
+              <table>
+                <thead><tr><th>Group</th><th v-if="!sized" class="r">{{ partnerCols.length ? 'Walk-in' : 'Price' }}</th>
+                  <th v-for="p in (sized ? [] : partnerCols)" :key="p.id" class="r partner-h" :class="{ off: !p.isActive }" :title="p.name">{{ p.code }}</th>
+                  <th v-for="o in (sized ? sizes : [])" :key="o.id" class="r">{{ o.name }}</th></tr></thead>
+                <tbody>
+                  <tr v-if="sized" class="normal"><td class="muted">Normal <span class="small">(no group)</span></td><td v-for="o in sizes" :key="o.id" class="r muted">{{ normalSizes[o.id] != null ? money(normalSizes[o.id]!, cur) : '—' }}</td></tr>
+                  <tr v-for="g in groupRows" :key="g.groupId" :class="{ here: g === hereGroup }" data-test="group-price-row">
+                    <td><b>{{ g.name }}</b> <span class="small muted">{{ g.stores }} store(s)</span><Tag v-if="g === hereGroup" :value="app.currentStore?.code" severity="info" class="here-tag" /></td>
+                    <td v-if="!sized" class="r"><InputNumber v-model="g.price" :placeholder="money(form.sellPrice || 0, cur)" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :input-id="'gp-' + g.groupId" /></td>
+                    <td v-for="p in (sized ? [] : partnerCols)" :key="p.id" class="r partner-c" data-test="partner-price-cell">
+                      <div v-if="cell(p.id, g.groupId)" class="pcell" :class="{ unsold: !cell(p.id, g.groupId).sold }">
+                        <InputNumber v-model="cell(p.id, g.groupId).price" :placeholder="cell(p.id, g.groupId).sold ? money(walkInPrice(g), cur) : '—'" :disabled="!cell(p.id, g.groupId).sold" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :input-id="`pp-${p.code}-${g.groupId}`" :aria-label="`${p.code} price in ${g.name}`" />
+                        <label class="sold-l" :for="`ps-${p.code}-${g.groupId}`">
+                          <Checkbox v-model="cell(p.id, g.groupId).sold" binary :input-id="`ps-${p.code}-${g.groupId}`" :aria-label="`${p.code} sells it in ${g.name}`" data-test="partner-sold" />
+                          {{ cell(p.id, g.groupId).sold ? 'sold' : 'not sold' }}
+                        </label>
+                      </div>
+                      <span v-else class="muted small" v-tooltip.top="`${g.name} does not work with ${p.code}`" data-test="partner-no-group">—</span>
+                    </td>
+                    <td v-for="o in (sized ? sizes : [])" :key="o.id" class="r"><InputNumber v-model="g.sizes![o.id]" placeholder="—" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" /></td>
+                  </tr>
+                  <template v-if="sized">
+                    <template v-for="g in groupRows" :key="'pp' + g.groupId">
+                      <tr v-for="p in partnerCols.filter((x) => cell(x.id, g.groupId))" :key="p.id + g.groupId" class="partner-r" :class="{ unsold: !cell(p.id, g.groupId).sold }" data-test="partner-size-row">
+                        <td><Checkbox v-model="cell(p.id, g.groupId).sold" binary :aria-label="`${p.code} sells it in ${g.name}`" v-tooltip.top="cell(p.id, g.groupId).sold ? `Sold on ${p.code} (untick: not on ${p.code} in ${g.name})` : `Not sold on ${p.code} in ${g.name}`" data-test="partner-sold" />
+                          <span class="pcode" :class="{ off: !p.isActive }">{{ p.code }}</span> <span class="small muted">{{ g.name }}</span><span v-if="!cell(p.id, g.groupId).sold" class="small nsold"> · not sold</span></td>
+                        <td v-for="o in sizes" :key="o.id" class="r"><InputNumber v-model="cell(p.id, g.groupId).sizes[o.id]" :disabled="!cell(p.id, g.groupId).sold" :placeholder="g.sizes?.[o.id] != null ? money(g.sizes[o.id]!, cur) : '—'" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :aria-label="`${p.code} ${o.name} in ${g.name}`" /></td>
+                      </tr>
+                    </template>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+            <span v-if="partnerCols.length" class="hint">Delivery partners (GRAB…): empty = the group's walk-in price. A partner order at the POS uses the partner's price in the store's group. Untick ☑ = not sold on that partner in that group. — = the group does not work with the partner.</span>
+            <div class="row small" style="gap: 14px"><RouterLink to="/store-groups">Manage store groups</RouterLink><RouterLink to="/delivery-partners">Delivery partners</RouterLink></div>
+          </div>
+      <template #footer><span class="small muted foot-note">Saved with the product's Save.</span><Button label="Done" icon="pi pi-check" data-test="sec-done" @click="sec = null" /></template>
+    </Dialog>
+    <Dialog :visible="sec === 'saletype'" :header="`Price by sale type: ${form.name}`" modal :style="{ width: '760px' }" :breakpoints="{ '820px': '98vw' }" data-test="dlg-saletype" @update:visible="(v) => !v && closeSaleType()">
+      <SaleTypePrices v-if="form.id && !loadingStores" ref="stPrices" :key="form.id" :product-id="form.id" :currency="cur" :here-group-id="(app.currentStore as any)?.groupId" />
+      <template #footer><span class="small muted foot-note">Walk-in prices shown are the saved ones.</span><Button label="Close" severity="secondary" text @click="closeSaleType()" /><Button label="Save" icon="pi pi-check" :loading="stSaving" data-test="st-save" @click="saveSaleType" /></template>
+    </Dialog>
+    <Dialog :visible="sec === 'options'" :header="`Drink options: ${form.name || 'new product'}`" modal :style="{ width: '520px' }" :breakpoints="{ '560px': '96vw' }" data-test="dlg-options" @update:visible="(v) => !v && (sec = null)">
+          <div class="field">
+            <label>Drink options <span class="hint">(customer chooses at the POS, in this order)</span></label>
+            <MultiSelect v-model="form.modifierGroupIds" :options="modifierGroups" option-label="name" option-value="id" display="chip" placeholder="None" />
+          </div>
+      <template #footer><Button label="Done" icon="pi pi-check" data-test="sec-done" @click="sec = null" /></template>
+    </Dialog>
+    <Dialog :visible="sec === 'photo'" :header="`Photo: ${form.name || 'new product'}`" modal :style="{ width: '560px' }" :breakpoints="{ '600px': '96vw' }" data-test="dlg-photo" @update:visible="(v) => !v && (sec = null)">
+          <div class="field">
+            <span class="hint">Shown on the POS tile and the online menu.</span>
+            <div class="photo-row">
+              <div class="photo-box">
+                <img v-if="photoShown && !badImg.has(photoShown)" :src="photoShown" alt="" @error="badImg.add(photoShown)" />
+                <span v-else class="ini" :style="{ '--c': catColor(form.categoryId) }">{{ initials(form.name || '?') }}</span>
+              </div>
+              <div class="photo-act">
+                <input ref="fileInput" type="file" accept="image/*" hidden data-test="photo-file" @change="choosePhoto" />
+                <div class="row" style="gap: 6px; flex-wrap: wrap">
+                  <Button :label="photoShown ? 'Change photo' : 'Upload photo'" icon="pi pi-upload" size="small" severity="secondary" :loading="photo.busy" @click="fileInput?.click()" />
+                  <Button v-if="photoShown" label="Remove" icon="pi pi-trash" size="small" text severity="danger" @click="removePhoto" />
+                  <Button :label="photo.link ? 'Hide link' : 'Use a link instead'" size="small" text severity="secondary" @click="photo.link = !photo.link" />
+                </div>
+                <span class="hint">JPG, PNG or WebP, from the computer or the phone's camera. Made smaller (800 px) before upload.
+                  <b v-if="photo.file"> New photo ready ({{ Math.max(1, Math.round(photo.file.size / 1024)) }} KB): saved with Save.</b>
+                  <b v-else-if="photo.remove && photo.original"> Photo removed when you Save.</b></span>
+                <InputText v-if="photo.link" v-model="form.imageUrl" placeholder="https://…/latte.jpg" @input="typedLink" />
+              </div>
+            </div>
+          </div>
+      <template #footer><span class="small muted foot-note">Saved with the product's Save.</span><Button label="Done" icon="pi pi-check" data-test="sec-done" @click="sec = null" /></template>
+    </Dialog>
   </div>
 </template>
 
 <style scoped>
+.secs { display: grid; gap: 8px; }
+.sec { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sec:hover:not(:disabled) { border-color: var(--p-primary-color); background: color-mix(in srgb, var(--p-primary-color) 5%, var(--surface)); }
+.sec:disabled { cursor: default; opacity: .7; }
+.sec-ico { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); color: var(--p-primary-color); }
+.sec-thumb { width: 34px; height: 34px; border-radius: 9px; flex: none; overflow: hidden; display: grid; place-items: center; background: var(--bg); color: var(--text-3, #888); }
+.sec-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.sec-txt { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.sec-txt .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec-go { flex: none; color: var(--p-primary-color); font-size: 14px; font-weight: 600; }
+.foot-note { margin-right: auto; align-self: center; }
 .gp { border: 1px solid var(--border); border-radius: 10px; overflow: auto; }
 .gp table { width: 100%; border-collapse: collapse; }
 .gp th { text-align: left; font-size: 13px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--p-primary-color) 6%, var(--surface)); }

@@ -59,7 +59,8 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   // ── Product window: Bread Loaf not on GRAB in City
   await adm.goto(W + '/products'); await adm.waitForTimeout(900);
   await adm.locator('.toolbar input').first().fill('SKU-0020'); await adm.waitForTimeout(900);
-  await adm.locator('.p-datatable-tbody tr', { hasText: 'Bread Loaf' }).first().locator('td').nth(2).click();
+  await adm.locator('.p-datatable-tbody tr', { hasText: 'Bread Loaf' }).first().locator('td').nth(2).click(); await adm.waitForTimeout(1000);
+  await adm.locator('[data-test=sec-prices]').click();
   await adm.locator('[data-test=group-prices] table').waitFor({ timeout: 8000 }); await adm.waitForTimeout(500);
   const row = adm.locator('[data-test=group-price-row]', { hasText: city.name });
   const heads = (await adm.locator('[data-test=group-prices] thead th').allInnerTexts()).map((x) => x.trim());
@@ -68,6 +69,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await row.locator('td').nth(grabCol).locator('[data-test=partner-sold]').click(); await adm.waitForTimeout(200);
   ok(await row.locator('td').nth(grabCol).locator('input.gp-in').isDisabled(), 'GRAB unticked: its price box is off');
   await row.scrollIntoViewIfNeeded(); await shot(adm, 'gp-3-product-table');
+  await adm.locator('[data-test=sec-done]').click(); await adm.waitForTimeout(300);
   await adm.getByRole('button', { name: 'Save', exact: true }).click(); await adm.waitForTimeout(1500);
   const pp = await call('GET', `/delivery-partners/products/${bread.id}`);
   ok(pp.unlisted.some((u) => u.partnerId === id('GRAB') && u.groupId === city.id), 'saved: Bread Loaf not sold on GRAB in City');

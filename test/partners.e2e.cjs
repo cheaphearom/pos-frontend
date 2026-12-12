@@ -58,12 +58,14 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await adm.goto(W + '/products'); await adm.waitForTimeout(800);
   await adm.locator('.toolbar input').first().fill('SKU-0001'); await adm.waitForTimeout(900);
   await adm.locator('.p-datatable-tbody tr', { hasText: 'Mineral Water' }).first().locator('td').nth(2).click(); await adm.waitForTimeout(1400);
+  await adm.locator('[data-test=sec-prices]').click(); await adm.waitForTimeout(800);
   const heads = await adm.locator('[data-test=group-prices] th.partner-h').allInnerTexts();
   ok(['GRAB', 'FOODPANDA', 'NHAM24'].every((c) => heads.includes(c)), `price table has partner columns (${heads.join(', ')})`);
   const nInput = adm.locator(`#pp-NHAM24-${group.id}`);
   await nInput.fill('0.55'); await nInput.press('Tab');
   await adm.locator('[data-test=group-prices]').scrollIntoViewIfNeeded();
   await shot(adm, 'dp-3-product-partner-prices');
+  await adm.locator('[data-test=sec-done]').click(); await adm.waitForTimeout(300);
   await adm.getByRole('button', { name: 'Save', exact: true }).click(); await adm.waitForTimeout(1300);
   const pp = await call('GET', `/delivery-partners/products/${water.id}`);
   ok(pp.rows.find((r) => r.partnerId === nham.id && r.groupId === group.id)?.price === 0.55, 'NHAM24 price saved: 0.55');
