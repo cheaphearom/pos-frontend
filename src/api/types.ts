@@ -10,8 +10,8 @@ export interface Me {
   fullName: string;
   role: Role;
   stores: StoreRef[];
-  /** Store managers: zones whose stores they open */
-  zones?: StoreRef[];
+  /** Store managers: zone names whose stores they open */
+  zones?: string[];
   /** Admins: the owner areas a super admin allowed */
   permissions?: string[];
   /** Time zone reports count days in */
@@ -19,8 +19,8 @@ export interface Me {
 }
 
 export interface Store extends StoreRef {
-  /** The zone the store is in (e.g. Zone 21); managers given the zone open every store in it */
-  zone?: { id: string; code: string; name: string } | null;
+  /** The zone the store is in, by name (e.g. Zone 21); managers given the zone open every store in it */
+  zone?: string | null;
   /** This store's id in the BROWN system (used by the menu sync) */
   externalId?: string | null;
   address?: string | null;
