@@ -27,13 +27,24 @@ const permLabel = (k: string) => ADMIN_PERMISSIONS.find((p) => p.key === k)?.lab
 const allRoles = Object.entries(ROLE_LABEL).map(([value, label]) => ({ value, label }));
 const severity: Record<Role, string> = { SUPER_ADMIN: 'danger', ADMIN: 'warn', STORE_MANAGER: 'info', CASHIER: 'secondary' };
 
+/** Zones (e.g. Zone 21): a store manager given a zone opens every store in it. Super admins and admins give them. */
+const canZones = computed(() => auth.role === 'SUPER_ADMIN' || auth.role === 'ADMIN');
+const zones = ref<{ id: string; code: string; name: string; stores: { code: string }[] }[]>([]);
+async function loadZones() {
+  if (!canZones.value) return;
+  try { zones.value = (await api.get<{ zones: typeof zones.value }>('/zones')).zones; } catch { zones.value = []; }
+}
+const zoneLabel = (z: { code: string; name: string; stores: unknown[] }) => `${z.name} (${z.stores.length} store${z.stores.length === 1 ? '' : 's'})`;
+/** The Stores column: zones first, then the stores given one by one */
+const storesText = (u: any) => [...(u.zones ?? []).map((z: any) => z.name), ...u.stores.map((s: any) => s.code)].join(', ') || '—';
+
 const dialog = ref(false);
 const saving = ref(false);
-const empty = () => ({ id: '', email: '', fullName: '', phone: '', password: '', role: 'CASHIER' as Role, storeIds: [] as string[], permissions: [] as string[], isActive: true });
+const empty = () => ({ id: '', email: '', fullName: '', phone: '', password: '', role: 'CASHIER' as Role, storeIds: [] as string[], zoneIds: [] as string[], permissions: [] as string[], isActive: true });
 const form = reactive(empty());
 
 function open(u?: any) {
-  Object.assign(form, u ? { ...u, phone: u.phone ?? '', password: '', storeIds: u.stores.map((s: any) => s.id), permissions: [...(u.permissions ?? [])] } : { ...empty(), storeIds: app.currentStoreId ? [app.currentStoreId] : [] });
+  Object.assign(form, u ? { ...u, phone: u.phone ?? '', password: '', storeIds: u.stores.map((s: any) => s.id), zoneIds: (u.zones ?? []).map((z: any) => z.id), permissions: [...(u.permissions ?? [])] } : { ...empty(), storeIds: app.currentStoreId ? [app.currentStoreId] : [] });
   dialog.value = true;
 }
 async function save() {
@@ -42,6 +53,7 @@ async function save() {
     const body: any = {
       email: form.email, fullName: form.fullName, phone: form.phone || undefined, role: form.role,
       storeIds: allStores(form.role) ? [] : form.storeIds,
+      ...(canZones.value && { zoneIds: form.role === 'STORE_MANAGER' ? form.zoneIds : [] }),
       // only a super admin gives permissions, and only to admins
       ...(auth.isAdmin && { permissions: form.role === 'ADMIN' ? form.permissions : [] }),
     };
@@ -53,7 +65,7 @@ async function save() {
     list.load();
   } catch (e) { notify.error(e); } finally { saving.value = false; }
 }
-onMounted(list.load);
+onMounted(() => { list.load(); loadZones(); });
 </script>
 
 <template>
@@ -74,7 +86,7 @@ onMounted(list.load);
           <template #body="{ data }">{{ data.fullName }} <Tag v-if="!data.isActive" value="inactive" severity="secondary" /><div class="small muted">{{ data.email }}</div></template>
         </Column>
         <Column header="Role"><template #body="{ data }"><Tag :value="ROLE_LABEL[data.role as Role]" :severity="severity[data.role as Role]" /></template></Column>
-        <Column header="Stores"><template #body="{ data }">{{ allStores(data.role) ? 'All stores' : data.stores.map((s: any) => s.code).join(', ') || '—' }}<div v-if="data.role === 'ADMIN'" class="small muted" data-test="user-perms">{{ data.permissions?.length ? data.permissions.map(permLabel).join(' · ') : 'Store manager rights only' }}</div></template></Column>
+        <Column header="Stores"><template #body="{ data }"><span data-test="user-stores">{{ allStores(data.role) ? 'All stores' : storesText(data) }}</span><div v-if="data.role === 'ADMIN'" class="small muted" data-test="user-perms">{{ data.permissions?.length ? data.permissions.map(permLabel).join(' · ') : 'Store manager rights only' }}</div></template></Column>
         <Column header="Last login"><template #body="{ data }">{{ dateTime(data.lastLoginAt) || 'never' }}</template></Column>
       </DataTable>
     </div>
@@ -94,9 +106,14 @@ onMounted(list.load);
         <div class="form-2">
           <div class="field"><label>Role *</label><Select v-model="form.role" :options="roleOptions" option-label="label" option-value="value" :disabled="form.id === auth.user?.id" /></div>
           <div v-if="!allStores(form.role)" class="field">
-            <label>Stores *</label>
+            <label>Stores{{ form.role === 'STORE_MANAGER' && canZones ? '' : ' *' }}</label>
             <MultiSelect v-model="form.storeIds" :options="app.stores" option-label="name" option-value="id" placeholder="Select stores" display="chip" />
           </div>
+        </div>
+        <div v-if="form.role === 'STORE_MANAGER' && canZones" class="field" data-test="user-zones">
+          <label>Zones</label>
+          <MultiSelect v-model="form.zoneIds" :options="zones" :option-label="zoneLabel" option-value="id" placeholder="Select zones" display="chip" :empty-message="'No zones yet: create them on the Zones page'" />
+          <span class="hint">The manager opens every store in these zones, and stores added to them later. Give stores, zones or both.</span>
         </div>
         <div v-if="form.role === 'ADMIN'" class="field" data-test="admin-perms">
           <label>What this admin may do <span class="hint">(always: everything a store manager does, in all stores)</span></label>

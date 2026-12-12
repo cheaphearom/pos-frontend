@@ -80,6 +80,7 @@ const sections: { title: string; items: NavItem[] }[] = [
   { title: 'Administration', items: [
     { to: '/users', label: 'Users', icon: 'pi pi-users', roles: ['STORE_MANAGER'] },
     { to: '/stores', label: 'Stores', icon: 'pi pi-building', perm: 'stores' },
+    { to: '/zones', label: 'Zones', icon: 'pi pi-map', perm: 'stores' },
     { to: '/store-groups', label: 'Store groups', icon: 'pi pi-sitemap', perm: 'pricing' },
     { to: '/delivery-partners', label: 'Delivery partners', icon: 'pi pi-car', perm: 'pricing' },
     { to: '/audit', label: 'Audit log', icon: 'pi pi-shield', roles: ['STORE_MANAGER'] },
@@ -97,6 +98,19 @@ const visible = computed(() =>
 const cashier = computed(() => auth.role === 'CASHIER');
 const cashierLinks = computed(() => visible.value.flatMap((s) => s.items));
 const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to));
+
+/** The store picker: stores listed under their zone (e.g. Zone 21), stores in no zone last. A plain list when no store has a zone. */
+const zoned = computed(() => app.stores.some((s) => s.zone));
+const storeOptions = computed(() => {
+  if (!zoned.value) return app.stores;
+  const groups = new Map<string, { label: string; code: string; items: typeof app.stores }>();
+  for (const s of app.stores) {
+    const key = s.zone?.id ?? '';
+    if (!groups.has(key)) groups.set(key, { label: s.zone?.name ?? 'No zone', code: s.zone?.code ?? '\uffff', items: [] });
+    groups.get(key)!.items.push(s);
+  }
+  return [...groups.values()].sort((a, b) => a.code.localeCompare(b.code));
+});
 
 const dark = useDark();
 
@@ -137,13 +151,20 @@ async function logout() {
           <i class="pi pi-building muted" />
           <Select
             v-model="app.currentStoreId"
-            :options="app.stores"
+            :options="storeOptions"
             option-label="name"
             option-value="id"
+            :option-group-label="zoned ? 'label' : undefined"
+            :option-group-children="zoned ? 'items' : undefined"
+            :filter="app.stores.length > 6"
+            :filter-fields="['code', 'name']"
+            filter-placeholder="Find a store"
             placeholder="Select store"
             class="store-select"
+            data-test="store-select"
             :disabled="app.stores.length <= 1"
           >
+            <template #optiongroup="{ option }"><span class="zone-head" data-test="store-zone"><i class="pi pi-map" /> {{ option.label }}</span></template>
             <template #option="{ option }"><b class="mono">{{ option.code }}</b>&nbsp; {{ option.name }}</template>
           </Select>
         </div>
@@ -172,6 +193,7 @@ async function logout() {
 
 <style scoped>
 .shell { display: flex; min-height: 100vh; }
+.zone-head { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3, #888); }
 .sidebar {
   width: 236px; flex-shrink: 0; background: var(--sidebar); color: var(--sidebar-text);
   position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 16px 12px;
