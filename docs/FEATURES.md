@@ -337,7 +337,7 @@ chooses which store you are working in. When stores are in zones, the picker lis
 | Transfers | Send stock to another store, receive or cancel | managers |
 | Users | Staff accounts, roles and store assignment; zones for store managers | managers (cashiers only) / super admin |
 | Stores | Branches, tax rate, currency | super admin |
-| Zones | Stores grouped by area (code, name, member stores, the zone's managers) | super admin, admins with the stores permission |
+| Zones | Stores grouped by area (zone name, member stores, the zone's managers) | super admin, admins with the stores permission |
 | Store groups | Stores that share one price list (code, name, member stores) | super admin, admins with the pricing permission |
 | Delivery partners | Grab, foodpanda… (code, name, on/off, order, commission %), balance due per partner, payouts | super admin, admins with the pricing permission |
 | Integrations | API keys and webhooks with delivery log, test and retry | super admin |
@@ -364,9 +364,11 @@ When a store joins a group with different prices, the Store groups page shows th
 
 ### Zones
 
-A zone groups stores by area, e.g. **Zone 21** with 4 stores. On the **Zones** page you create a zone, pick its
-stores (a store is in one zone only; picking one from another zone moves it) and add or take out a store from the
-zone's card. In **Users**, a store manager gets a **Zones** field: the manager then opens every store in those
+A zone is a name on each store that groups stores by area, e.g. **Zone 21** with 4 stores. There is no separate
+zone list: a zone exists while a store has it. On the **Zones** page you create a zone by typing its name and
+picking its stores (a store is in one zone only; picking one from another zone moves it), rename it (its stores and
+managers follow), and add or take out a store from the zone's card. The same name in other capitals ("zone 21") is
+the same zone. In **Users**, a store manager gets a **Zones** field: the manager then opens every store in those
 zones, and stores added to them later, and picks one in the top bar. Stores given one by one still work too.
 A manager's PIN approves discounts, refunds and voids in all of those stores. Zones don't change prices; that is
 the store group.

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Chea Phearom. All rights reserved.
 // Proprietary and confidential: see the LICENSE file.
-// Browser test: zones (e.g. Zone 21 with its stores).
+// Browser test: zones, a plain name on each store (e.g. Zone 21 with its stores).
 //  - admin creates a zone with PP01 and PP02, adds SR01 from the card, gives the zone to manager.sr in Users
 //  - manager.sr's store picker lists the stores under the zone heading; switching store works
 //  - the zone is deleted at the end and manager.sr is back to SR01 only
@@ -29,18 +29,18 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   const get = async (path) => (await fetch(API + path, { headers: { Authorization: 'Bearer ' + tok } })).json();
 
   // 1. a new zone with PP01 and PP02
-  const code = 'Z' + String(Date.now()).slice(-4), name = 'Zone ' + code.slice(1);
+  const name = 'Zone ' + String(Date.now()).slice(-4);
   await p.goto(W + '/zones'); await p.waitForTimeout(800);
   ok(await p.locator('.nav-item', { hasText: 'Zones' }).count() === 1, 'Zones is in the menu');
   await p.locator('[data-test=zone-new]').click();
-  await p.fill('#z-code', code.toLowerCase()); await p.fill('#z-name', name); await p.fill('#z-note', 'Test stores');
+  await p.fill('#z-name', '  ' + name + '  ');
   await p.locator('[data-test=zone-stores]').click();
   for (const c of ['PP01', 'PP02']) await p.locator('.p-multiselect-option', { hasText: c }).click();
   await p.keyboard.press('Escape');
   await p.locator('[data-test=zone-save]').click(); await p.waitForTimeout(900);
   const card = p.locator('[data-test=zone-card]', { hasText: name });
   ok(await card.count() === 1, `zone "${name}" created`);
-  ok(await card.locator('[data-test=zone-code]').innerText() === code, `code saved in capitals: ${code}`);
+  ok(await card.locator('[data-test=zone-name]').innerText() === name, `name saved without the extra spaces: "${name}"`);
   ok(await card.locator('[data-test=zone-store]').count() === 2, 'the zone has PP01 and PP02');
 
   // 2. add SR01 straight from the card

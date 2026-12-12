@@ -103,13 +103,14 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path.s
 const zoned = computed(() => app.stores.some((s) => s.zone));
 const storeOptions = computed(() => {
   if (!zoned.value) return app.stores;
-  const groups = new Map<string, { label: string; code: string; items: typeof app.stores }>();
+  const groups = new Map<string, { label: string; items: typeof app.stores }>();
   for (const s of app.stores) {
-    const key = s.zone?.id ?? '';
-    if (!groups.has(key)) groups.set(key, { label: s.zone?.name ?? 'No zone', code: s.zone?.code ?? '\uffff', items: [] });
+    const key = s.zone ?? '';
+    if (!groups.has(key)) groups.set(key, { label: s.zone || 'No zone', items: [] });
     groups.get(key)!.items.push(s);
   }
-  return [...groups.values()].sort((a, b) => a.code.localeCompare(b.code));
+  // zones by name (Zone 2 before Zone 10), "No zone" last
+  return [...groups.entries()].sort(([a], [b]) => (!a ? 1 : !b ? -1 : a.localeCompare(b, undefined, { numeric: true }))).map(([, g]) => g);
 });
 
 const dark = useDark();
