@@ -47,7 +47,8 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
 
   await adm.goto(W + '/products'); await adm.waitForTimeout(800);
   await adm.locator('.toolbar input').first().fill('CF-003'); await adm.waitForTimeout(900);
-  await adm.locator('.p-datatable-tbody tr', { hasText: 'Iced Latte' }).first().locator('td').nth(2).click();
+  await adm.locator('.p-datatable-tbody tr', { hasText: 'Iced Latte' }).first().locator('td').nth(2).click(); await adm.waitForTimeout(1000);
+  await adm.locator('[data-test=sec-saletype]').click();
   const box = adm.locator('[data-test=sale-type-prices]');
   await box.locator('table').waitFor({ timeout: 8000 });
   const heads = (await box.locator('thead th').allInnerTexts()).map((x) => x.trim());
@@ -61,7 +62,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await set('st-APP-Large', (wLarge + 0.1).toFixed(2));
   await set('st-APP-Oat milk', '0.80');
   await box.scrollIntoViewIfNeeded(); await shot(adm, 'st-1-admin-table');
-  await adm.getByRole('button', { name: 'Save', exact: true }).click(); await adm.waitForTimeout(1500);
+  await adm.locator('[data-test=st-save]').click(); await adm.waitForTimeout(1500);
   const after = await call('GET', `/sale-type-prices/products/${latte.id}`);
   const rows = after.groups.find((g) => g.groupId === city.groupId).rows;
   ok(Math.abs(rows.TAKEAWAY?.sizes?.[large.id] - (wLarge - 0.1)) < 0.005, `saved: take-away Large $${rows.TAKEAWAY?.sizes?.[large.id]}`);

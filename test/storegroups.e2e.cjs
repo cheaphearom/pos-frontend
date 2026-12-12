@@ -39,11 +39,13 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await p.goto(W + '/products'); await p.waitForTimeout(800);
   await p.locator('.toolbar input').first().fill('SKU-0001'); await p.waitForTimeout(900);
   await p.locator('.p-datatable-tbody tr', { hasText: 'Mineral Water' }).first().locator('td').nth(2).click(); await p.waitForTimeout(1200);
+  await p.locator('[data-test=sec-prices]').click(); await p.waitForTimeout(800);
   const rows = p.locator('[data-test=group-price-row]');
   ok(await rows.count() >= 3, `product screen lists the store groups (${await rows.count()})`);
   const row = rows.filter({ hasText: name });
   await row.locator('input').first().fill('0.95'); await row.locator('input').first().press('Tab');
   await shot('sg-3-product-group-prices');
+  await p.locator('[data-test=sec-done]').click(); await p.waitForTimeout(300);
   await p.getByRole('button', { name: 'Save', exact: true }).click(); await p.waitForTimeout(1200);
   ok(await price(pp02) === pp02Start, 'PP02 not in the group yet: price unchanged');
 
