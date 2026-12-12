@@ -15,6 +15,7 @@
     "test:sale-type-prices": "node test/sale-type-prices.e2e.cjs",
     "test:group-partners": "node test/group-partners.e2e.cjs",
     "test:report-tabs": "node test/report-tabs.e2e.cjs",
+    "test:zones": "node test/zones.e2e.cjs",
     "check:shared": "node scripts/check-shared.mjs",
     "deploy": "npm run build && wrangler deploy"
   },

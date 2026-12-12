@@ -321,7 +321,8 @@ same strings as the SDK's own test cases.
 ## Admin web app
 
 Log in at http://localhost:5173. The menu adapts to the user's role, and the store picker in the top bar
-chooses which store you are working in.
+chooses which store you are working in. When stores are in zones, the picker lists them under their zone
+(e.g. **Zone 21**: PP01, PP02, PP03, PP04), with the stores in no zone last, and has a search box from 7 stores.
 
 | Page | What you can do | Who |
 |---|---|---|
@@ -334,8 +335,9 @@ chooses which store you are working in.
 | Categories | Category tree | super admin |
 | Inventory | Stock levels, low-stock filter, receive goods, adjust stock, reorder level, stock history (the store's price is shown, set by its store group) | managers |
 | Transfers | Send stock to another store, receive or cancel | managers |
-| Users | Staff accounts, roles and store assignment | managers (cashiers only) / super admin |
+| Users | Staff accounts, roles and store assignment; zones for store managers | managers (cashiers only) / super admin |
 | Stores | Branches, tax rate, currency | super admin |
+| Zones | Stores grouped by area (code, name, member stores, the zone's managers) | super admin, admins with the stores permission |
 | Store groups | Stores that share one price list (code, name, member stores) | super admin, admins with the pricing permission |
 | Delivery partners | Grab, foodpanda… (code, name, on/off, order, commission %), balance due per partner, payouts | super admin, admins with the pricing permission |
 | Integrations | API keys and webhooks with delivery log, test and retry | super admin |
@@ -359,6 +361,15 @@ partner's price. A store without a kitchen has no order type and sells at the wa
 **Change prices** (select products → bulk) raises or lowers prices by % or $, or sets them, for the normal price, one
 store group, or one delivery partner in a group, now or at a set time (**Scheduled price changes**).
 When a store joins a group with different prices, the Store groups page shows them and lets you keep the store's prices.
+
+### Zones
+
+A zone groups stores by area, e.g. **Zone 21** with 4 stores. On the **Zones** page you create a zone, pick its
+stores (a store is in one zone only; picking one from another zone moves it) and add or take out a store from the
+zone's card. In **Users**, a store manager gets a **Zones** field: the manager then opens every store in those
+zones, and stores added to them later, and picks one in the top bar. Stores given one by one still work too.
+A manager's PIN approves discounts, refunds and voids in all of those stores. Zones don't change prices; that is
+the store group.
 
 For production, build it with `npm run build:web` and serve `dist` with Nginx,
 forwarding `/api` to the API server. All routes should fall back to `index.html`.
