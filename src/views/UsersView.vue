@@ -9,6 +9,7 @@ import { useApp } from '@/stores/app';
 import { useAuth } from '@/stores/auth';
 import { dateTime } from '@/utils/format';
 import { ADMIN_PERMISSIONS } from '@/utils/permissions';
+import { downloadXlsx } from '@/utils/xlsx';
 
 const auth = useAuth();
 const app = useApp();
@@ -65,6 +66,86 @@ async function save() {
     list.load();
   } catch (e) { notify.error(e); } finally { saving.value = false; }
 }
+
+/** Export: every user that matches the filters, as an Excel file (no passwords) */
+const exporting = ref(false);
+async function exportExcel() {
+  exporting.value = true;
+  try {
+    const rows: any[] = [];
+    const q = new URLSearchParams();
+    if (list.filters.search) q.set('search', list.filters.search);
+    if (list.filters.role) q.set('role', list.filters.role);
+    if (list.filters.storeId) q.set('storeId', list.filters.storeId);
+    for (let page = 1; ; page++) {
+      q.set('page', String(page)); q.set('limit', '200');
+      const r = await api.get<{ data: any[]; meta: { totalPages: number } }>(`/users?${q}`);
+      rows.push(...r.data);
+      if (page >= r.meta.totalPages) break;
+    }
+    downloadXlsx(`users-${stamp()}.xlsx`, [{
+      name: 'Users',
+      columns: [
+        { key: 'fullName', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Phone' },
+        { key: 'role', label: 'Role' }, { key: 'stores', label: 'Stores' }, { key: 'storeNames', label: 'Store names' },
+        { key: 'zones', label: 'Zones' }, { key: 'active', label: 'Active' }, { key: 'lastLogin', label: 'Last login' }, { key: 'created', label: 'Created' },
+      ],
+      rows: rows.map((u) => ({
+        fullName: u.fullName, email: u.email, phone: u.phone ?? '', role: ROLE_LABEL[u.role as Role] ?? u.role,
+        stores: allStores(u.role) ? 'All stores' : u.stores.map((x: any) => x.code).join(', '),
+        storeNames: allStores(u.role) ? '' : u.stores.map((x: any) => x.name).join(', '),
+        zones: (u.zones ?? []).join(', '), active: u.isActive ? 'Yes' : 'No',
+        lastLogin: u.lastLoginAt ? dateTime(u.lastLoginAt) : 'never', created: dateTime(u.createdAt),
+      })),
+    }]);
+    notify.success('Exported', `${rows.length} user(s)`);
+  } catch (e) { notify.error(e); } finally { exporting.value = false; }
+}
+const stamp = () => { const d = new Date(); const z = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
+
+/** Generate: one click, a new store manager and two new cashiers in every chosen store */
+const canGenerate = computed(() => auth.role === 'SUPER_ADMIN' || (auth.role === 'ADMIN' && auth.has('users')));
+const myDomain = computed(() => auth.user?.email?.split('@')[1] ?? '');
+const gen = reactive({ open: false, saving: false, storeIds: [] as string[], domain: '', managerPassword: '', cashierPassword: '', result: null as null | { domain: string; stores: number; users: any[] } });
+const genStores = computed(() => gen.storeIds.length || app.stores.length);
+const genReady = computed(() => gen.managerPassword.length >= 8 && gen.cashierPassword.length >= 8 && gen.managerPassword !== gen.cashierPassword);
+function openGenerate() {
+  Object.assign(gen, { open: true, saving: false, storeIds: app.stores.map((x) => x.id), domain: '', managerPassword: '', cashierPassword: '', result: null });
+}
+function closeGenerate() {
+  // the typed passwords live only in this window: forget them
+  Object.assign(gen, { open: false, managerPassword: '', cashierPassword: '', result: null });
+  lastPasswords = { manager: '', cashier: '' };
+}
+let lastPasswords = { manager: '', cashier: '' };
+function downloadGenerated() {
+  if (!gen.result) return;
+  downloadXlsx(`new-users-${stamp()}.xlsx`, [{
+    name: 'New users',
+    columns: [
+      { key: 'storeCode', label: 'Store' }, { key: 'storeName', label: 'Store name' }, { key: 'role', label: 'Role' },
+      { key: 'fullName', label: 'Name' }, { key: 'email', label: 'Email (login)' }, { key: 'password', label: 'Password' },
+    ],
+    rows: gen.result.users.map((u) => ({ ...u, role: ROLE_LABEL[u.role as Role], password: u.role === 'STORE_MANAGER' ? lastPasswords.manager : lastPasswords.cashier })),
+  }]);
+}
+async function generate() {
+  gen.saving = true;
+  try {
+    const all = gen.storeIds.length === app.stores.length;
+    const r = await api.post<{ domain: string; stores: number; users: any[] }>('/users/generate', {
+      ...(!all && { storeIds: gen.storeIds }),
+      managerPassword: gen.managerPassword, cashierPassword: gen.cashierPassword,
+      ...(gen.domain.trim() && { emailDomain: gen.domain.trim() }),
+    });
+    lastPasswords = { manager: gen.managerPassword, cashier: gen.cashierPassword };
+    gen.result = r; gen.managerPassword = ''; gen.cashierPassword = '';
+    downloadGenerated();
+    notify.success('Users generated', `${r.users.length} user(s) in ${r.stores} store(s)`);
+    list.load();
+  } catch (e) { notify.error(e); } finally { gen.saving = false; }
+}
+
 onMounted(() => { list.load(); loadZones(); });
 </script>
 
@@ -72,7 +153,11 @@ onMounted(() => { list.load(); loadZones(); });
   <div class="page">
     <div class="page-head">
       <div><h1>Users</h1><div class="sub">Staff accounts and which stores they work in</div></div>
-      <div class="actions"><Button label="New user" icon="pi pi-user-plus" @click="open()" /></div>
+      <div class="actions">
+        <Button label="Export Excel" icon="pi pi-file-excel" severity="secondary" outlined :loading="exporting" data-test="users-export" @click="exportExcel" />
+        <Button v-if="canGenerate" label="Generate users" icon="pi pi-users" severity="secondary" data-test="users-generate" @click="openGenerate" />
+        <Button label="New user" icon="pi pi-user-plus" @click="open()" />
+      </div>
     </div>
     <div class="card">
       <div class="toolbar">
@@ -126,9 +211,56 @@ onMounted(() => { list.load(); loadZones(); });
         <div class="row" style="justify-content: flex-end"><Button type="submit" label="Save" icon="pi pi-check" :loading="saving" /></div>
       </form>
     </Dialog>
+
+    <Dialog :visible="gen.open" header="Generate users" modal :style="{ width: '620px' }" :breakpoints="{ '720px': '95vw' }" data-test="gen-dialog" @update:visible="(v: boolean) => !v && closeGenerate()">
+      <form v-if="!gen.result" class="stack" @submit.prevent="generate">
+        <div class="small muted">Every chosen store gets <b>1 store manager and 2 cashiers</b>. Each click makes new accounts, numbered after the ones that exist.</div>
+        <div class="field">
+          <label>Stores <span class="muted small">({{ gen.storeIds.length }} of {{ app.stores.length }})</span></label>
+          <MultiSelect v-model="gen.storeIds" :options="app.stores" option-label="name" option-value="id" filter display="chip" :max-selected-labels="6" placeholder="Choose stores" data-test="gen-stores">
+            <template #option="{ option }"><b>{{ option.code }}</b>&nbsp;{{ option.name }}</template>
+          </MultiSelect>
+          <div class="row" style="gap: 12px"><a href="#" class="small" @click.prevent="gen.storeIds = app.stores.map((x) => x.id)">All stores</a><a href="#" class="small" @click.prevent="gen.storeIds = []">None</a></div>
+        </div>
+        <div class="field">
+          <label for="gen-domain">Email domain</label>
+          <InputText id="gen-domain" v-model="gen.domain" :placeholder="myDomain" data-test="gen-domain" />
+          <div class="small muted">Logins look like <code>{{ (app.stores[0]?.code ?? 'b001').toLowerCase() }}.manager1@{{ gen.domain.trim() || myDomain }}</code> and <code>…cashier1@…</code>. Empty = {{ myDomain }}.</div>
+        </div>
+        <div class="row" style="gap: 12px; flex-wrap: wrap">
+          <div class="field" style="flex: 1; min-width: 220px">
+            <label for="gen-mp">Password for managers *</label>
+            <Password v-model="gen.managerPassword" input-id="gen-mp" :feedback="false" toggle-mask fluid autocomplete="new-password" data-test="gen-mp" />
+          </div>
+          <div class="field" style="flex: 1; min-width: 220px">
+            <label for="gen-cp">Password for cashiers *</label>
+            <Password v-model="gen.cashierPassword" input-id="gen-cp" :feedback="false" toggle-mask fluid autocomplete="new-password" data-test="gen-cp" />
+          </div>
+        </div>
+        <div class="small" :class="genReady || (!gen.managerPassword && !gen.cashierPassword) ? 'muted' : 'err'">
+          At least 8 characters each, and different for managers and cashiers. Staff can change it later.
+        </div>
+        <div class="row" style="justify-content: space-between; align-items: center">
+          <span data-test="gen-count"><b>{{ genStores }}</b> store(s) × 3 = <b>{{ genStores * 3 }}</b> new users</span>
+          <span class="row" style="gap: 8px"><Button label="Cancel" severity="secondary" text type="button" @click="closeGenerate" /><Button type="submit" label="Generate" icon="pi pi-check" :loading="gen.saving" :disabled="!genReady || !gen.storeIds.length" data-test="gen-go" /></span>
+        </div>
+      </form>
+      <div v-else class="stack" data-test="gen-result">
+        <div><i class="pi pi-check-circle" style="color: var(--p-green-500)" /> <b>{{ gen.result.users.length }}</b> users made in <b>{{ gen.result.stores }}</b> store(s). The Excel file with their logins and passwords has downloaded.</div>
+        <DataTable :value="gen.result.users" size="small" scrollable scroll-height="300px">
+          <Column field="storeCode" header="Store" />
+          <Column header="Role"><template #body="{ data }">{{ ROLE_LABEL[data.role as Role] }}</template></Column>
+          <Column field="email" header="Email (login)" />
+        </DataTable>
+        <div class="small muted">Passwords are not kept: download the file again now if you need it, then hand each login out once.</div>
+        <div class="row" style="justify-content: flex-end; gap: 8px"><Button label="Download again" icon="pi pi-download" severity="secondary" outlined data-test="gen-download" @click="downloadGenerated" /><Button label="Done" icon="pi pi-check" @click="closeGenerate" /></div>
+      </div>
+    </Dialog>
   </div>
 </template>
 
 <style scoped>
 .perm { gap: 8px; margin: 3px 0; font-size: 14px; }
+.stack { display: flex; flex-direction: column; gap: 14px; }
+.err { color: var(--p-red-500); }
 </style>

@@ -335,12 +335,23 @@ chooses which store you are working in. When stores are in zones, the picker lis
 | Categories | Category tree | super admin |
 | Inventory | Stock levels, low-stock filter, receive goods, adjust stock, reorder level, stock history (the store's price is shown, set by its store group) | managers |
 | Transfers | Send stock to another store, receive or cancel | managers |
-| Users | Staff accounts, roles and store assignment; zones for store managers | managers (cashiers only) / super admin |
+| Users | Staff accounts, roles and store assignment; zones for store managers; generate users per store; Excel export | managers (cashiers only) / super admin |
 | Stores | Branches, tax rate, currency | super admin |
 | Zones | Stores grouped by area (zone name, member stores, the zone's managers) | super admin, admins with the stores permission |
 | Store groups | Stores that share one price list (code, name, member stores) | super admin, admins with the pricing permission |
 | Delivery partners | Grab, foodpanda… (code, name, on/off, order, commission %), balance due per partner, payouts | super admin, admins with the pricing permission |
 | Integrations | API keys and webhooks with delivery log, test and retry | super admin |
+
+### Users: generate and export
+
+- **Generate users** (super admin, or admins with the Users permission): pick stores (all to start), an email domain
+  (empty = your own) and one password for managers and one for cashiers. Every chosen store gets
+  **1 store manager + 2 cashiers**, e.g. `b001.manager1@…`, `b001.cashier1@…`, `b001.cashier2@…`. Each click makes new
+  accounts, numbered after the ones that exist. An Excel file with each new login and its password downloads by
+  itself; **Download again** works until the window is closed, then the passwords are forgotten.
+- **Export Excel**: every user that matches the search, role and store filters (name, email, phone, role, stores,
+  store names, zones, active, last login, created). No passwords.
+- Test: `npm run test:generate-users`.
 
 ### Product window
 
