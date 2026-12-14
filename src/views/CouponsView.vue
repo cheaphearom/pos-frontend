@@ -9,6 +9,7 @@ import { useNotify } from '@/composables/useNotify';
 import { usePagedList } from '@/composables/usePagedList';
 import { useApp } from '@/stores/app';
 import { useAuth } from '@/stores/auth';
+import { useMemberTypes } from '@/composables/useMemberTypes';
 import { downloadCsv } from '@/utils/csv';
 import { date, money } from '@/utils/format';
 
@@ -37,9 +38,10 @@ const empty = () => ({
   name: '', type: 'PERCENT', value: 10, minSpend: 0, maxDiscount: null as number | null, storeIds: [] as string[],
   items: 'all' as 'all' | 'some', categoryIds: [] as string[], products: [] as { id: string; name: string }[],
   startsAt: null as Date | null, endsAt: null as Date | null, usageLimit: null as number | null, perCustomerLimit: null as number | null,
-  membersOnly: false, mode: 'shared' as 'shared' | 'unique', sharedCode: '', uniqueCount: 100, prefix: '',
+  membersOnly: false, customerTypeIds: [] as string[], mode: 'shared' as 'shared' | 'unique', sharedCode: '', uniqueCount: 100, prefix: '',
 });
 const form = reactive(empty());
+const { options: typeOptions, typesText } = useMemberTypes();
 const preview = computed(() => describeCoupon({ type: form.type as any, value: form.value, minSpend: form.minSpend, maxDiscount: form.maxDiscount, productIds: form.items === 'some' ? form.products.map((x) => x.id) : [], categoryIds: form.items === 'some' ? form.categoryIds : [] }));
 function addProduct(p: Product) {
   if (!form.products.some((x) => x.id === p.id)) form.products.push({ id: p.id, name: p.name });
@@ -53,7 +55,7 @@ async function create() {
       maxDiscount: form.type === 'PERCENT' && form.maxDiscount ? form.maxDiscount : undefined, storeIds: form.storeIds,
       productIds: form.items === 'some' ? form.products.map((x) => x.id) : [], categoryIds: form.items === 'some' ? form.categoryIds : [],
       startsAt: form.startsAt?.toISOString(), endsAt: form.endsAt?.toISOString(),
-      usageLimit: form.usageLimit || undefined, perCustomerLimit: form.perCustomerLimit || undefined, membersOnly: form.membersOnly,
+      usageLimit: form.usageLimit || undefined, perCustomerLimit: form.perCustomerLimit || undefined, membersOnly: form.membersOnly, customerTypeIds: form.customerTypeIds,
       ...(form.mode === 'shared' ? { sharedCode: form.sharedCode.trim().toUpperCase() } : { uniqueCount: form.uniqueCount, prefix: form.prefix || undefined }),
     };
     const c = await api.post('/coupons', body);
@@ -112,6 +114,7 @@ onMounted(async () => {
         <Column header="Campaign"><template #body="{ data }"><b>{{ data.name }}</b><div class="small muted">{{ describeCoupon(data) }}</div></template></Column>
         <Column header="Codes" class="right"><template #body="{ data }">{{ data._count.codes }}</template></Column>
         <Column header="Used" class="right"><template #body="{ data }">{{ data.usedCount }}<span v-if="data.usageLimit" class="muted"> / {{ data.usageLimit }}</span></template></Column>
+        <Column header="Members"><template #body="{ data }"><span class="small" data-test="coupon-types-cell">{{ typesText(data.customerTypeIds, data.membersOnly ? 'Members' : 'Anyone') }}</span></template></Column>
         <Column header="Discount given" class="right"><template #body="{ data }">{{ m(data.discountGiven) }}</template></Column>
         <Column header="Valid"><template #body="{ data }"><span class="small">{{ data.startsAt ? date(data.startsAt) : 'now' }} → {{ data.endsAt ? date(data.endsAt) : 'no end' }}</span></template></Column>
         <Column header="Status"><template #body="{ data }"><Tag :value="state(data).l" :severity="state(data).s" /></template></Column>
@@ -144,6 +147,11 @@ onMounted(async () => {
           <div class="field"><label>Uses per customer</label><InputNumber v-model="form.perCustomerLimit" :min="1" fluid placeholder="No limit" /><span class="hint">Needs the customer to be added at the POS</span></div>
         </div>
         <label class="row"><ToggleSwitch v-model="form.membersOnly" /> Members only</label>
+        <div class="field" data-test="coupon-types">
+          <label>For member types</label>
+          <MultiSelect v-model="form.customerTypeIds" :options="typeOptions" option-label="label" option-value="id" display="chip" placeholder="Anyone" />
+          <small class="muted">Only members of these types can use it (e.g. STAFF). Empty = anyone.</small>
+        </div>
         <div class="field"><label>Stores</label><MultiSelect v-model="form.storeIds" :options="allStores" option-label="name" option-value="id" display="chip" placeholder="All stores" /></div>
         <div class="field" data-test="coupon-items">
           <label>Items</label>
@@ -181,6 +189,7 @@ onMounted(async () => {
           <dt>Deal</dt><dd>{{ describeCoupon(detail) }}</dd>
           <dt>Status</dt><dd><Tag :value="state(detail).l" :severity="state(detail).s" /></dd>
           <dt>Members only</dt><dd>{{ detail.membersOnly ? 'Yes' : 'No' }}</dd>
+          <dt>Member types</dt><dd data-test="coupon-types-detail">{{ typesText(detail.customerTypeIds, 'Anyone') }}</dd>
           <dt>Per customer</dt><dd>{{ detail.perCustomerLimit ?? 'No limit' }}</dd>
           <dt>Stores</dt><dd>{{ detail.storeIds.length ? detail.storeIds.map((id: string) => allStores.find((s) => s.id === id)?.code).join(', ') : 'All' }}</dd>
           <dt>Items</dt><dd data-test="coupon-items-detail">

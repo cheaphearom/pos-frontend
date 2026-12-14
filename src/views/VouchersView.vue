@@ -6,6 +6,7 @@ import { useNotify } from '@/composables/useNotify';
 import { usePagedList } from '@/composables/usePagedList';
 import { useApp } from '@/stores/app';
 import { useAuth } from '@/stores/auth';
+import { useMemberTypes } from '@/composables/useMemberTypes';
 import { downloadCsv } from '@/utils/csv';
 import { date, dateTime, humanize, money } from '@/utils/format';
 
@@ -21,7 +22,8 @@ const sev: Record<string, string> = { INACTIVE: 'secondary', ACTIVE: 'success', 
 // ── Create batch
 const dlg = ref(false);
 const saving = ref(false);
-const form = reactive({ name: '', value: 10, count: 50, sold: true, expiresAt: null as Date | null });
+const form = reactive({ name: '', value: 10, count: 50, sold: true, expiresAt: null as Date | null, customerTypeIds: [] as string[] });
+const { options: typeOptions, typesText } = useMemberTypes();
 async function create() {
   saving.value = true;
   try {
@@ -82,7 +84,7 @@ async function voidVoucher() {
           <div><span class="mono big">{{ v.code }}</span> <Tag :value="v.expired && v.status === 'ACTIVE' ? 'EXPIRED' : v.status" :severity="v.expired ? 'warn' : sev[v.status]" /></div>
           <div>Balance <b class="big">{{ m(v.balance) }}</b> <span class="muted">of {{ m(v.value) }}</span></div>
         </div>
-        <div class="small muted">{{ v.batch.name }} · {{ v.batch.sold ? 'sold voucher' : 'free voucher' }}<span v-if="v.expiresAt"> · expires {{ date(v.expiresAt) }}</span><span v-if="v.soldAt"> · sold {{ dateTime(v.soldAt) }} ({{ humanize(v.soldMethod) }})</span></div>
+        <div class="small muted">{{ v.batch.name }} · {{ v.batch.sold ? 'sold voucher' : 'free voucher' }}<span v-if="v.batch.customerTypeIds?.length"> · only {{ typesText(v.batch.customerTypeIds) }} members</span><span v-if="v.expiresAt"> · expires {{ date(v.expiresAt) }}</span><span v-if="v.soldAt"> · sold {{ dateTime(v.soldAt) }} ({{ humanize(v.soldMethod) }})</span></div>
         <div v-for="u in v.uses" :key="u.id" class="small row" style="justify-content: space-between"><span>{{ dateTime(u.createdAt) }} · {{ Number(u.amount) > 0 ? 'spent' : 'refunded' }}</span><span class="num">{{ m(Math.abs(Number(u.amount))) }}</span></div>
         <Button v-if="auth.isManager && ['INACTIVE', 'ACTIVE'].includes(v.status)" label="Void" severity="danger" text size="small" @click="voidVoucher" />
       </div>
@@ -101,6 +103,7 @@ async function voidVoucher() {
         <Column header="Used"><template #body="{ data }">{{ data.counts.USED ?? 0 }}</template></Column>
         <Column header="Unspent value" class="right"><template #body="{ data }">{{ m(data.outstanding) }}</template></Column>
         <Column header="Expires"><template #body="{ data }">{{ date(data.expiresAt) || 'Never' }}</template></Column>
+        <Column header="Members"><template #body="{ data }"><span class="small">{{ typesText(data.customerTypeIds, 'Anyone') }}</span></template></Column>
       </DataTable>
     </div>
 
@@ -116,6 +119,11 @@ async function voidVoucher() {
           {{ form.sold ? 'Sold vouchers can only be used after the cashier sells them at the POS (money in).' : 'Free vouchers work straight away, e.g. as a gift for loyal customers.' }}
         </Message>
         <div class="field"><label>Expires</label><DatePicker v-model="form.expiresAt" show-button-bar placeholder="Never" /></div>
+        <div class="field" data-test="voucher-types">
+          <label>For member types</label>
+          <MultiSelect v-model="form.customerTypeIds" :options="typeOptions" option-label="label" option-value="id" display="chip" placeholder="Anyone" />
+          <small class="muted">Only members of these types can spend them; the member must be on the sale. Empty = anyone.</small>
+        </div>
         <div class="row" style="justify-content: flex-end"><Button type="submit" label="Create and download CSV" icon="pi pi-download" :loading="saving" /></div>
       </form>
     </Dialog>

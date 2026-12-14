@@ -24,7 +24,8 @@
     "test:e2e:print-app": "node test/print-app.e2e.cjs",
     "test:e2e:brown-orders": "node test/brown-orders.e2e.cjs",
     "test:e2e:pos-fullscreen": "node test/pos-fullscreen.e2e.cjs",
-    "test:promo-sold-on": "node test/promo-sold-on.e2e.cjs"
+    "test:promo-sold-on": "node test/promo-sold-on.e2e.cjs",
+    "test:member-types": "node test/member-types.e2e.cjs"
   },
   "dependencies": {
     "@primeuix/themes": "^1.2.1",

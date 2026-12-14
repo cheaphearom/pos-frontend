@@ -83,6 +83,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     { to: '/z-reports', label: 'End of day (Z)', icon: 'pi pi-lock', roles: ['STORE_MANAGER'], keywords: 'z report close day x report' },
     { to: '/kitchen', label: 'Barista screen', icon: 'pi pi-th-large', keywords: 'kitchen queue orders' },
     { to: '/customers', label: 'Customers', icon: 'pi pi-heart', keywords: 'members loyalty points' },
+    { to: '/member-types', label: 'Member types', icon: 'pi pi-id-card', perm: 'marketing', keywords: 'staff gstaff isi gisi customer type' },
     { to: '/wallet-cards', label: 'Wallet cards', icon: 'pi pi-credit-card', roles: ['STORE_MANAGER'], keywords: 'top up balance card' },
   ] },
   { title: 'Catalogue & stock', items: [
