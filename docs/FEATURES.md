@@ -352,6 +352,7 @@ names fading in; search results fade in as you type. Everything stays still when
 | Users | Staff accounts, roles and store assignment; zones for store managers; generate users per store; Excel export | managers (cashiers only) / super admin |
 | Stores | Branches, tax rate, currency | super admin |
 | Zones | Stores grouped by area (zone name, member stores, the zone's managers) | super admin, admins with the stores permission |
+| Printers | Network receipt and kitchen printers per store by IP: port, paper 58/80 mm, receipts / kitchen stations, cash drawer, copies, on/off | store managers (their stores), admins |
 | Store groups | Stores that share one price list (code, name, member stores) | super admin, admins with the pricing permission |
 | Delivery partners | Grab, foodpanda… (code, name, on/off, order, commission %), balance due per partner, payouts | super admin, admins with the pricing permission |
 | Integrations | API keys and webhooks with delivery log, test and retry | super admin |
