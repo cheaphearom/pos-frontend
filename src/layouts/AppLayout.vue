@@ -135,7 +135,7 @@ async function logout() {
           </RouterLink>
         </div>
       </nav>
-      <p class="side-copy">{{ COPYRIGHT }}</p>
+      <p class="side-copy" data-test="side-copy"><span>{{ COPYRIGHT }}</span></p>
     </aside>
     <div v-if="!cashier" class="backdrop" @click="open = false" />
 
@@ -198,9 +198,16 @@ async function logout() {
 .sidebar {
   width: 236px; flex-shrink: 0; background: var(--sidebar); color: var(--sidebar-text);
   position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 16px 12px;
+  display: flex; flex-direction: column;
   scrollbar-width: none; /* still scrolls, but no visible bar (Firefox, Chrome, Edge) */
 }
-.side-copy { margin: 18px 8px 4px; font-size: 11px; line-height: 1.4; color: var(--sidebar-text); opacity: .55; }
+.sidebar > nav { flex-shrink: 0; }
+/* stays at the bottom while the menu scrolls, like the logo bar at the top; sidebar colour behind it */
+.side-copy {
+  position: sticky; bottom: -16px; z-index: 2; flex-shrink: 0; margin: auto -12px -16px; padding: 12px 20px 14px;
+  font-size: 11px; line-height: 1.4; color: var(--sidebar-text); background: var(--sidebar); border-top: 1px solid rgba(255, 255, 255, .08);
+}
+.side-copy span { opacity: .55; }
 .sidebar::-webkit-scrollbar { display: none; } /* older Chrome / Edge / Safari */
 /* stays at the top while the menu scrolls; same height as the top bar; sidebar colour (darker in dark mode) */
 .brand {
