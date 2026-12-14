@@ -10,6 +10,7 @@ import { useNotify } from '@/composables/useNotify';
 import { usePagedList } from '@/composables/usePagedList';
 import { useApp } from '@/stores/app';
 import { useAuth } from '@/stores/auth';
+import { useMemberTypes } from '@/composables/useMemberTypes';
 import { dateTime } from '@/utils/format';
 
 const app = useApp();
@@ -58,6 +59,7 @@ function whenText(p: any) {
   return parts.join(' · ') || 'Always';
 }
 const soldOnText = (p: any) => [p.onTill !== false ? 'POS tills' : '', p.onBrown ? 'BROWN App' : ''].filter(Boolean).join(' + ') || 'Nowhere';
+const { options: typeOptions, typesText } = useMemberTypes();
 const storesText = (p: any) => (p.storeIds.length ? p.storeIds.map((id: string) => allStores.value.find((s) => s.id === id)?.code ?? '?').join(', ') : 'All stores');
 
 // ── Edit
@@ -68,7 +70,7 @@ const empty = () => ({
   products: [] as { id: string; name: string }[], categoryIds: [] as string[], storeIds: [] as string[],
   startsAt: null as Date | null, endsAt: null as Date | null, daysOfWeek: [] as number[],
   happyHour: false, start: null as Date | null, end: null as Date | null, priority: 0, isActive: true,
-  onTill: true, onBrown: false,
+  onTill: true, onBrown: false, customerTypeIds: [] as string[],
 });
 const form = reactive(empty());
 async function open(p?: any) {
@@ -95,7 +97,7 @@ async function save() {
       buyQty: form.type === 'BUY_X_GET_Y' ? form.buyQty : undefined, getQty: form.type === 'BUY_X_GET_Y' ? form.getQty : undefined,
       allProducts: form.allProducts, productIds: form.allProducts ? [] : form.products.map((p) => p.id), categoryIds: form.allProducts ? [] : form.categoryIds,
       storeIds: form.storeIds, daysOfWeek: form.daysOfWeek, priority: form.priority, isActive: form.isActive,
-      onTill: form.onTill, onBrown: form.onBrown,
+      onTill: form.onTill, onBrown: form.onBrown, customerTypeIds: form.customerTypeIds,
       startsAt: form.startsAt?.toISOString() ?? undefined, endsAt: form.endsAt?.toISOString() ?? undefined,
       startMinute: form.happyHour ? minutesOf(form.start) ?? undefined : undefined, endMinute: form.happyHour ? minutesOf(form.end) ?? undefined : undefined,
     };
@@ -142,6 +144,7 @@ onMounted(async () => {
         <Column header="On"><template #body="{ data }">{{ scopeText(data) }}</template></Column>
         <Column header="Stores"><template #body="{ data }">{{ storesText(data) }}</template></Column>
         <Column header="Sold on"><template #body="{ data }"><span class="small" data-test="promo-sold-on-cell">{{ soldOnText(data) }}</span></template></Column>
+        <Column header="Members"><template #body="{ data }"><span class="small" data-test="promo-types-cell">{{ typesText(data.customerTypeIds) }}</span></template></Column>
         <Column header="When"><template #body="{ data }"><span class="small">{{ whenText(data) }}</span></template></Column>
         <Column header="Status"><template #body="{ data }"><Tag :value="state(data).l" :severity="state(data).s" /></template></Column>
         <Column v-if="auth.has('marketing')" style="width: 70px"><template #body="{ data }"><ToggleSwitch :model-value="data.isActive" @click.stop @update:model-value="toggle(data)" /></template></Column>
@@ -187,6 +190,11 @@ onMounted(async () => {
             <label class="row small" style="gap: 6px"><Checkbox v-model="form.onTill" binary input-id="promo-on-till" data-test="promo-on-till" /> POS tills <span class="muted">(and the store's own online orders)</span></label>
             <label class="row small" style="gap: 6px"><Checkbox v-model="form.onBrown" binary input-id="promo-on-brown" data-test="promo-on-brown" /> BROWN App</label>
           </div>
+        </div>
+        <div class="field" data-test="promo-types">
+          <label>For member types</label>
+          <MultiSelect v-model="form.customerTypeIds" :options="typeOptions" option-label="label" option-value="id" display="chip" placeholder="Everyone" />
+          <small class="muted">Only when a member of these types is on the sale (e.g. STAFF). Empty = everyone.</small>
         </div>
         <div class="field"><label>Stores</label><MultiSelect v-model="form.storeIds" :options="allStores" option-label="name" option-value="id" display="chip" placeholder="All stores" /></div>
         <div class="form-2">

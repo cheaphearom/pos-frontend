@@ -250,6 +250,19 @@ The balance is taken off with one locked database update, so the same card used 
 below zero. Wallet payments need a connection (the POS refuses them offline).
 **Reports → Wallet cards** shows how much money customers hold on their cards: that is money the business owes them.
 
+## Member types (STAFF, GSTAFF, ISI, GISI…)
+
+Each member can have one **member type** (Customers → Member types lists them; STAFF, GSTAFF, ISI and GISI to start with).
+Promotions, coupons and gift voucher batches have **For member types**: leave it empty for everyone, or pick types so
+only those members get the deal.
+
+- **Setting a member's type:** store managers in Customers (edit a member), or **Import member types** with an Excel or
+  CSV file (column A phone or card number, column B type code; there is a template). Cashiers cannot set it. The BROWN
+  App can also send it with an order.
+- **On the till:** the member shows a type tag (e.g. STAFF). A STAFF promotion appears on the lines only after the STAFF
+  member is added (online or offline). A coupon or gift voucher for other types is refused with "only for … members".
+- A switched-off type gives no deals; a type in use cannot be deleted.
+
 ## Coupons and gift vouchers
 
 The cashier scans or types any code in the POS search box. The POS works out whether it is a product, a
@@ -352,7 +365,8 @@ names fading in; search results fade in as you type. Everything stays still when
 | Reports | Sales by day/week/month/store, profit, top products, payment methods, cashiers, delivery partners, loyalty, stock value, CSV export | managers |
 | Sales | Search receipts, filter by delivery partner, view and print a receipt, refund items, void a sale from today | everyone (cashiers refund / void with a manager PIN) |
 | Shifts | Open and close a cash drawer shift, see expected vs counted cash | everyone |
-| Customers | Members, points balance, purchase and points history, adjust points | everyone (adjust: managers) |
+| Customers | Members, points balance, purchase and points history, adjust points; member type, Type column and filter, Import member types (Excel or CSV) | everyone (adjust, type, import: managers) |
+| Member types | STAFF, GSTAFF, ISI, GISI and your own types: add, rename, switch off, delete when unused; members per type | super admin, admins with marketing |
 | Products | Catalogue with the price in the selected store, margin and stock; prices by store group and delivery partner; bulk and scheduled price changes | everyone (edit: super admin; prices: also admins with the pricing permission) |
 | Categories | Category tree | super admin |
 | Inventory | Stock levels, low-stock filter, receive goods, adjust stock, reorder level, stock history (the store's price is shown, set by its store group) | managers |

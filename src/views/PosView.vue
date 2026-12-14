@@ -32,7 +32,7 @@ import { useNotify } from '@/composables/useNotify';
 import { useCatalog, type CatalogItem, type SaleType } from '@/pos/catalog';
 import { isNetworkError, online } from '@/pos/network';
 import { PricingError, priceCart, pointsValue } from '@/pos/pricing';
-import { applyPromotions, type PromoRule } from '@shared/promotions';
+import { applyPromotions, promosForMember, type PromoRule } from '@shared/promotions';
 import { couponForLines, type CouponRule } from '@shared/coupons';
 import { enqueue, loadQueue, queue, removeFromQueue, reportNow, retryQueued, syncingQueue, syncQueue } from '@/pos/queue';
 import { nextOfflineSeq, offlineReceiptNo, tillCode, tillId } from '@/pos/till';
@@ -59,7 +59,8 @@ interface Cart {
   clientRef: string;
   startedAt: string;
   lines: Line[];
-  customer: { id: string; name: string; code: string; phone: string | null; points: number } | null;
+  /** typeId / typeCode: the member type (STAFF, ISI…) when it is switched on; member-type promotions follow it */
+  customer: { id: string; name: string; code: string; phone: string | null; points: number; typeId?: string | null; typeCode?: string | null } | null;
   wallet?: WalletCardInfo | null;
   coupon?: (CouponRule & { code: string }) | null;
   voucher?: { code: string; balance: string } | null;
@@ -318,7 +319,7 @@ const clock = setInterval(() => (now.value = new Date()), 30_000); // happy hour
 const promos = computed(() =>
   applyPromotions(
     cart.lines.map((l) => ({ productId: l.productId, categoryId: l.categoryId ?? null, price: l.price, quantity: l.quantity })),
-    cart.partner ? [] : promoData.value.promotions,
+    cart.partner ? [] : promosForMember(promoData.value.promotions, cart.customer?.typeId),
     app.currentStoreId!,
     now.value,
     promoData.value.timeZone,
@@ -551,7 +552,7 @@ function useWalletCard(card: any) {
 }
 function attachWallet(card: any) {
   cart.wallet = { cardNumber: card.cardNumber, balance: card.balance, hasPin: card.hasPin, status: card.status, customer: card.customer };
-  if (card.customer) cart.customer = { id: card.customer.id, name: card.customer.name, code: card.customer.code, phone: card.customer.phone, points: card.customer.points };
+  if (card.customer) cart.customer = { id: card.customer.id, name: card.customer.name, code: card.customer.code, phone: card.customer.phone, points: card.customer.points, ...memberType(card.customer) };
 }
 
 // Activate a new card at the till
@@ -631,9 +632,11 @@ async function createCustomer() {
     newCust.card = '';
   } catch (e) { notify.error(e); }
 }
+/** The member's type for member-type promotions (a switched-off type counts as none, like on the server) */
+const memberType = (c: any) => (c?.type?.isActive ? { typeId: c.type.id as string, typeCode: c.type.code as string } : { typeId: null, typeCode: null });
 function setCustomer(c: any) {
   if (partnerNoLoyalty()) return;
-  cart.customer = { id: c.id, name: c.name, code: c.code, phone: c.phone, points: c.points };
+  cart.customer = { id: c.id, name: c.name, code: c.code, phone: c.phone, points: c.points, ...memberType(c) };
   cart.redeemPoints = 0;
   custDlg.value = false;
   custCode.value = '';
@@ -831,7 +834,7 @@ function doSplitEqual() {
 /** Totals of a held cart, worked out like the cart itself (today's promotions, discounts, coupon, tax, points). */
 function cartSummary(c: Cart) {
   try {
-    const pr = applyPromotions(c.lines.map((l) => ({ productId: l.productId, categoryId: l.categoryId ?? null, price: l.price, quantity: l.quantity })), c.partner ? [] : promoData.value.promotions, app.currentStoreId!, now.value, promoData.value.timeZone);
+    const pr = applyPromotions(c.lines.map((l) => ({ productId: l.productId, categoryId: l.categoryId ?? null, price: l.price, quantity: l.quantity })), c.partner ? [] : promosForMember(promoData.value.promotions, c.customer?.typeId), app.currentStoreId!, now.value, promoData.value.timeZone);
     const ld = c.lines.map((l, i) => { const gross = r2(Number(l.price) * l.quantity); const promo = pr[i]?.discount ?? 0; return r2(promo + Math.min(l.discount || 0, r2(gross - promo))); });
     const couponOff = c.coupon ? couponForLines(c.coupon, c.lines.map((l, i) => ({ productId: l.productId, categoryId: l.categoryId ?? null, net: r2(r2(Number(l.price) * l.quantity) - ld[i]) }))).discount : 0;
     const t = priceCart(c.lines.map((l, i) => ({ price: l.price, quantity: l.quantity, discount: ld[i], taxable: l.taxable })), taxRate.value, { amount: r2((c.discount || 0) + couponOff) || undefined, percent: c.discountPercent || undefined });
@@ -1620,7 +1623,7 @@ async function logout() {
           <template v-if="cart.customer">
             <i class="pi pi-user" />
             <div style="flex: 1; min-width: 0">
-              <b>{{ cart.customer.name }}</b>
+              <b>{{ cart.customer.name }}</b> <Tag v-if="cart.customer.typeCode" :value="cart.customer.typeCode" severity="info" class="cust-type" data-test="pos-member-type" />
               <div class="small muted">{{ cart.customer.code }} · {{ cart.customer.points }} points</div>
               <div v-if="cart.wallet" class="small wallet-line"><i class="pi pi-wallet" /> {{ cardShort(cart.wallet.cardNumber) }} · {{ m(cart.wallet.balance) }}</div>
             </div>
@@ -1721,7 +1724,6 @@ async function logout() {
       <div v-for="(t, i) in slipTickets" :key="t.id ?? 'all'" :ref="setKitchenEl(i)" class="slip"><KitchenTicket :sale="{ ...slipSale, items: t.items }" :station="t.name" /></div>
     </div>
 
-    <!-- Printers of this till -->
     <!-- Member -->
     <Dialog v-model:visible="custDlg" header="Loyalty member" modal :style="{ width: touch ? '760px' : '420px' }" :breakpoints="{ '800px': '98vw' }" @show="newCust.show = false; custField = 'code'">
       <form class="form" @submit.prevent="newCust.show ? createCustomer() : findCustomer()">

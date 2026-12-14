@@ -73,6 +73,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'customer-display', component: () => import('./views/DisplaySlidesView.vue'), meta: { title: 'Customer display', perm: 'display' } },
       { path: 'wallet-cards', component: () => import('./views/WalletCardsView.vue'), meta: { title: 'Wallet cards', roles: M } },
       { path: 'customers', component: () => import('./views/CustomersView.vue'), meta: { title: 'Customers' } },
+      { path: 'member-types', component: () => import('./views/MemberTypesView.vue'), meta: { title: 'Member types', perm: 'marketing' } },
       { path: 'reports', component: () => import('./views/ReportsView.vue'), meta: { title: 'Reports', roles: M } },
       { path: 'users', component: () => import('./views/UsersView.vue'), meta: { title: 'Users', roles: M } },
       { path: 'stores', component: () => import('./views/StoresView.vue'), meta: { title: 'Stores', perm: 'stores' } },
