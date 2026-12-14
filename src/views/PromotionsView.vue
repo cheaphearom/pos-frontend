@@ -57,6 +57,7 @@ function whenText(p: any) {
   if (p.startMinute != null || p.endMinute != null) parts.push(`${hhmm(p.startMinute ?? 0)}–${hhmm(p.endMinute ?? 1440)}`);
   return parts.join(' · ') || 'Always';
 }
+const soldOnText = (p: any) => [p.onTill !== false ? 'POS tills' : '', p.onBrown ? 'BROWN App' : ''].filter(Boolean).join(' + ') || 'Nowhere';
 const storesText = (p: any) => (p.storeIds.length ? p.storeIds.map((id: string) => allStores.value.find((s) => s.id === id)?.code ?? '?').join(', ') : 'All stores');
 
 // ── Edit
@@ -67,6 +68,7 @@ const empty = () => ({
   products: [] as { id: string; name: string }[], categoryIds: [] as string[], storeIds: [] as string[],
   startsAt: null as Date | null, endsAt: null as Date | null, daysOfWeek: [] as number[],
   happyHour: false, start: null as Date | null, end: null as Date | null, priority: 0, isActive: true,
+  onTill: true, onBrown: false,
 });
 const form = reactive(empty());
 async function open(p?: any) {
@@ -93,9 +95,11 @@ async function save() {
       buyQty: form.type === 'BUY_X_GET_Y' ? form.buyQty : undefined, getQty: form.type === 'BUY_X_GET_Y' ? form.getQty : undefined,
       allProducts: form.allProducts, productIds: form.allProducts ? [] : form.products.map((p) => p.id), categoryIds: form.allProducts ? [] : form.categoryIds,
       storeIds: form.storeIds, daysOfWeek: form.daysOfWeek, priority: form.priority, isActive: form.isActive,
+      onTill: form.onTill, onBrown: form.onBrown,
       startsAt: form.startsAt?.toISOString() ?? undefined, endsAt: form.endsAt?.toISOString() ?? undefined,
       startMinute: form.happyHour ? minutesOf(form.start) ?? undefined : undefined, endMinute: form.happyHour ? minutesOf(form.end) ?? undefined : undefined,
     };
+    if (!form.onTill && !form.onBrown) { notify.warn('Choose where it is sold', 'Tick POS tills, BROWN App, or both.'); return; }
     if (form.id) await api.patch(`/promotions/${form.id}`, body);
     else await api.post('/promotions', body);
     notify.success('Promotion saved', form.name);
@@ -137,6 +141,7 @@ onMounted(async () => {
         <Column header="Deal"><template #body="{ data }">{{ describePromotion(data) }}</template></Column>
         <Column header="On"><template #body="{ data }">{{ scopeText(data) }}</template></Column>
         <Column header="Stores"><template #body="{ data }">{{ storesText(data) }}</template></Column>
+        <Column header="Sold on"><template #body="{ data }"><span class="small" data-test="promo-sold-on-cell">{{ soldOnText(data) }}</span></template></Column>
         <Column header="When"><template #body="{ data }"><span class="small">{{ whenText(data) }}</span></template></Column>
         <Column header="Status"><template #body="{ data }"><Tag :value="state(data).l" :severity="state(data).s" /></template></Column>
         <Column v-if="auth.has('marketing')" style="width: 70px"><template #body="{ data }"><ToggleSwitch :model-value="data.isActive" @click.stop @update:model-value="toggle(data)" /></template></Column>
@@ -176,6 +181,13 @@ onMounted(async () => {
           </div>
         </template>
 
+        <div class="field" data-test="promo-sold-on">
+          <label>Sold on</label>
+          <div class="row" style="flex-wrap: wrap; gap: 16px">
+            <label class="row small" style="gap: 6px"><Checkbox v-model="form.onTill" binary input-id="promo-on-till" data-test="promo-on-till" /> POS tills <span class="muted">(and the store's own online orders)</span></label>
+            <label class="row small" style="gap: 6px"><Checkbox v-model="form.onBrown" binary input-id="promo-on-brown" data-test="promo-on-brown" /> BROWN App</label>
+          </div>
+        </div>
         <div class="field"><label>Stores</label><MultiSelect v-model="form.storeIds" :options="allStores" option-label="name" option-value="id" display="chip" placeholder="All stores" /></div>
         <div class="form-2">
           <div class="field"><label>Starts</label><DatePicker v-model="form.startsAt" show-time hour-format="24" show-button-bar placeholder="Now" /></div>
