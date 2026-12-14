@@ -334,6 +334,10 @@ narrow rail of icons only (remembered on that browser). In the rail, hovering an
 search icon (or **/**) opens the full sidebar with the search box ready. On a phone, **☰** still slides in the full
 menu. Test: `npm run test:nav-search`.
 
+**Motion:** each page rises in softly when you open it or switch store; the open page's tab slides into place with a
+small icon pop; menu items light up and nudge right on hover; the sidebar glides between full and icons only, with the
+names fading in; search results fade in as you type. Everything stays still when the computer is set to reduce motion.
+
 | Page | What you can do | Who |
 |---|---|---|
 | Dashboard | Today vs yesterday, 30-day sales chart, top products, low stock, my shift | everyone (charts: managers) |
