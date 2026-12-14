@@ -1612,10 +1612,11 @@ async function logout() {
         </div>
         <div v-if="cart.partner" class="partner-link" data-test="partner-banner">
           <i class="pi pi-car" />
-          <span><b>{{ cart.partner.name }}</b> order <b class="mono">#{{ cart.partnerOrderNo }}</b> · {{ cart.partner.code }} prices · paid by {{ cart.partner.code }}</span>
+          <span><b>{{ cart.partner.name }}</b> order <b class="mono">#{{ cart.partnerOrderNo }}</b> · {{ cart.partner.code }} prices · paid by {{ cart.partner.code }}
+            <span v-if="!cart.customer" class="partner-note muted" data-test="partner-no-member">No member, points or promotions on {{ cart.partner.code }} orders</span></span>
           <Button icon="pi pi-times" text rounded size="small" aria-label="Not a partner order" title="Not a partner order: walk-in prices" data-test="partner-clear" @click="clearPartner" />
         </div>
-        <div class="cust">
+        <div v-if="!cart.partner || cart.customer" class="cust">
           <template v-if="cart.customer">
             <i class="pi pi-user" />
             <div style="flex: 1; min-width: 0">
@@ -1625,7 +1626,6 @@ async function logout() {
             </div>
             <Button icon="pi pi-times" text rounded size="small" aria-label="Remove customer" @click="cart.customer = null; cart.wallet = null; cart.redeemPoints = 0" />
           </template>
-          <span v-else-if="cart.partner" class="small muted" data-test="partner-no-member">No member, points or promotions on {{ cart.partner.code }} orders</span>
           <Button v-else label="Add member (F4)" icon="pi pi-user-plus" text size="small" @click="custDlg = true" />
         </div>
         <div v-if="cart.onlineOrderId" class="online-link">
@@ -2335,7 +2335,7 @@ async function logout() {
 .tkey.muted-key { color: var(--text-2); font-size: 20px; }
 .table-actions { justify-content: space-between; gap: 8px; margin-top: 4px; }
 .table-ok { flex: 1; }
-.cust { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); min-height: 58px; }
+.cust { display: flex; align-items: center; gap: 10px; padding: 6px 14px; border-bottom: 1px solid var(--border); min-height: 48px; }
 .cust > .pi-user { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--p-primary-color) 14%, transparent); color: var(--p-primary-color); }
 .lines { flex: 1; overflow-y: auto; }
 .line { display: grid; grid-template-columns: 1fr auto 78px 28px; gap: 8px; align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--border); border-left: 4px solid transparent; cursor: default; }
@@ -2352,10 +2352,13 @@ async function logout() {
 .close-result > .close-report { flex-shrink: 1; max-height: 38vh; overflow: auto; }
 .otype.three { grid-template-columns: 1fr 1fr 1fr; }
 .ot-btn { min-width: 0; }
-.ot-btn.partner { flex-direction: column; gap: 2px; }
+.ot-btn.partner { flex-direction: column; gap: 2px; padding-top: 4px; padding-bottom: 4px; }
+/* the chosen partner's name and order number fit the same 54 px height as the other buttons */
+.ot-btn.partner > i { display: none; }
 .ot-btn.partner .ot-table { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 .partner-link { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--border); font-size: 13px; background: color-mix(in srgb, var(--p-primary-color) 10%, transparent); }
-.partner-link span { flex: 1; min-width: 0; }
+.partner-link > span { flex: 1; min-width: 0; }
+.partner-note { display: block; font-size: 12px; }
 .partner-form { display: grid; gap: 10px; }
 .partner-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
 .partner-pick { display: grid; gap: 2px; padding: 12px; min-height: 64px; border-radius: 12px; border: 2px solid var(--border); background: var(--surface); color: inherit; cursor: pointer; text-align: left; font: inherit; }
@@ -2382,6 +2385,8 @@ async function logout() {
 .actions :deep(.p-button-icon) { margin: 0; font-size: 15px; }
 .pay-btn { width: 100%; font-size: 21px; font-weight: 800; padding: 18px; margin-top: 4px; border-radius: 14px; box-shadow: 0 6px 16px color-mix(in srgb, var(--p-primary-color) 35%, transparent); }
 .keys { display: flex; justify-content: center; gap: 14px; }
+/* touch screens have no F keys: give the space to the cart */
+@media (pointer: coarse) { .keys { display: none; } }
 kbd { font: inherit; font-size: 11px; font-weight: 700; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--bg); color: var(--text-2); }
 .c { text-align: center; }
 .receipt-box { background: var(--bg); border-radius: 12px; padding: 16px; max-height: 50vh; overflow-y: auto; margin-top: 10px; }
