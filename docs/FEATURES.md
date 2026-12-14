@@ -7,6 +7,8 @@ How each part of the POS works. Pages are in this project; the rules and data ar
 Open **http://localhost:5173/pos** (cashiers go there automatically after login; managers use the
 "Open POS" button). Made for a touch screen or a PC with a USB barcode scanner.
 
+- **Full screen:** the window icon in the top bar (next to Big) hides the browser's tabs and address bar.
+  Tap it again, or press Esc, to leave full screen. It is hidden on browsers that don't allow full screen.
 - **Scan or search:** the scanner types the barcode and presses Enter. Type `3*8850000001` to add 3 at once.
   Tap a product tile, or filter by category.
 - **Cart:** + / − buttons, tap the quantity for weights (e.g. 1.25 kg), line discount, whole-sale discount (amount or %).
@@ -15,6 +17,7 @@ Open **http://localhost:5173/pos** (cashiers go there automatically after login;
   Delivery partner orders are **paid by the partner** (see below).
 - **Receipt:** printed at 80 mm width for thermal printers (choose the printer in the print dialog,
   or set it as the default printer and enable silent printing in the browser kiosk mode).
+  Printers are set up in the admin (Administration → Printers), not on the till.
 - **Hold / recall** a sale while serving the next customer. The cart survives a page reload.
 - **Shifts:** the POS asks the cashier to open a shift with the opening cash before the first sale.
 - Keys: **F9** pay, **F2** search, **F4** member, **Enter** on an empty search opens payment, **Enter** after a sale starts the next one.

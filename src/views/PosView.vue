@@ -25,7 +25,7 @@ import { optionsText } from '@/utils/modifiers';
 import PosReceipt from '@/components/pos/PosReceipt.vue';
 import { printElement } from '@/utils/print';
 import KitchenTicket from '@/components/pos/KitchenTicket.vue';
-import { connectQz, listPrinters, loadPrinters, printSlips, qzState, savePrinters, type Slip } from '@/pos/printing';
+import { printSlips, type Slip } from '@/pos/printing';
 import ManagerApproval from '@/components/ManagerApproval.vue';
 import RegisterReport from '@/components/RegisterReport.vue';
 import { useNotify } from '@/composables/useNotify';
@@ -462,6 +462,21 @@ function applyBig(on: boolean) {
 watch(big, applyBig, { immediate: true });
 onBeforeUnmount(() => applyBig(false));
 
+// Full screen: hides the browser's tabs and address bar. Esc (or the button again) leaves it.
+const canFullscreen = typeof document !== 'undefined' && !!document.fullscreenEnabled;
+const fullscreen = ref(!!document.fullscreenElement);
+const onFullscreenChange = () => (fullscreen.value = !!document.fullscreenElement);
+document.addEventListener('fullscreenchange', onFullscreenChange);
+onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullscreenChange));
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    notify.warn('Full screen is not allowed here', 'Press F11 to use the whole screen.');
+  }
+}
+
 function onSearchEnter() {
   const raw = search.value.trim();
   if (!raw) return payment.value || openPay();
@@ -852,7 +867,7 @@ const shiftPadValue = computed<number | null>({
   set: (v) => (shiftField.value === 'usd' ? (openingCash.value = v ?? 0) : (openingKhr.value = v ?? 0)),
 });
 /** A popup is open: keyboard shortcuts pause, and the big keyboard under the products hides (popups have their own pad). */
-const anyDialogOpen = computed(() => partnerDlg.value || discardDlg.value || discardApprDlg.value || tableDlg.value || onlineDlg.value || optDlg.value || payment.value || receiptDlg.value || custDlg.value || discDlg.value || lineDlg.value || shiftDlg.value || heldDlg.value || !!heldDetail.value || transferDlg.value || voidHeldDlg.value || voidHeldApprDlg.value || splitDlg.value || queueDlg.value || cashDlg.value || xDlg.value || cashApprDlg.value || approvalDlg.value || printersDlg.value || sellDlg.value || actDlg.value || topDlg.value || closeDlg.value);
+const anyDialogOpen = computed(() => partnerDlg.value || discardDlg.value || discardApprDlg.value || tableDlg.value || onlineDlg.value || optDlg.value || payment.value || receiptDlg.value || custDlg.value || discDlg.value || lineDlg.value || shiftDlg.value || heldDlg.value || !!heldDetail.value || transferDlg.value || voidHeldDlg.value || voidHeldApprDlg.value || splitDlg.value || queueDlg.value || cashDlg.value || xDlg.value || cashApprDlg.value || approvalDlg.value || sellDlg.value || actDlg.value || topDlg.value || closeDlg.value);
 // Line edit on a touchscreen: the pad fills the box chosen (quantity or discount)
 const lineField = ref<'qty' | 'disc'>('qty');
 const linePadValue = computed<number | null>({
@@ -1127,29 +1142,6 @@ function printReceipt() {
   printSale(receipt.value, first && storeSlips.value.length ? storeSlips.value : ['customer']);
 }
 
-// Printers of this till (QZ Tray)
-const printersDlg = ref(false);
-const printerList = ref<string[]>([]);
-const tillPrinters = reactive(loadPrinters());
-const saveTill = () => savePrinters({ receipt: tillPrinters.receipt, kitchen: tillPrinters.kitchen, stations: { ...tillPrinters.stations } });
-async function openPrinters() {
-  printersDlg.value = true;
-  printerList.value = await listPrinters().catch(() => []);
-}
-function savePrinterChoice() {
-  saveTill();
-  notify.success('Printers saved for this till');
-  printersDlg.value = false;
-}
-const printerOptions = computed(() => [{ v: null as string | null, l: 'Browser printing (default printer)' }, ...printerList.value.map((x) => ({ v: x as string | null, l: x }))]);
-const testSale = computed(() => ({
-  receiptNo: 'TEST-0001', queueNo: 'A000', orderType: 'TAKEAWAY', createdAt: new Date().toISOString(), store: store.value, cashier: { fullName: auth.user?.fullName },
-  items: [{ name: 'Test print', quantity: 1, unitPrice: 0, lineTotal: 0, modifiers: [], note: 'Printer works' }], subtotal: 0, discountTotal: 0, taxTotal: 0, total: 0, payments: [],
-}));
-async function testPrint(kind: SlipKind, st?: Station) {
-  saveTill();
-  await printSale(testSale.value, [kind], kind === 'kitchen' ? [{ id: st?.id ?? null, name: st?.name ?? null, items: testSale.value.items }] : undefined);
-}
 function nextSale() {
   receiptDlg.value = false;
   focusSearch();
@@ -1538,7 +1530,6 @@ async function logout() {
         v-tooltip.bottom="'Products not offered on delivery partner orders in this store (kept for walk-in customers)'" data-test="partner-soldout" @click="soldSearch = ''; soldDlg = true" />
       <Button icon="pi pi-search" label="Find" size="small" text :disabled="!online" v-tooltip.bottom="'Find a sale by receipt number or delivery order number: reprint or refund'" data-test="find-sale" @click="openFind" />
       <Button v-if="!auth.isManager" icon="pi pi-receipt" label="Sales" size="small" text v-tooltip.bottom="'Your sales: reprint, refund or void (manager PIN)'" @click="router.push('/sales')" />
-      <Button icon="pi pi-print" label="Printers" size="small" text v-tooltip.bottom="'Receipt and kitchen printers of this till'" @click="openPrinters" />
       <Button :icon="displayConnected ? 'pi pi-desktop' : 'pi pi-external-link'" :label="displayConnected ? 'Display on' : 'Customer display'" size="small" :severity="displayConnected ? 'success' : 'secondary'" text
         :aria-pressed="displayConnected" v-tooltip.bottom="displayConnected ? 'Turn the customer screen off' : 'Open the customer-facing screen'" data-test="display-toggle" @click="toggleDisplay" />
       </div>
@@ -1547,6 +1538,8 @@ async function logout() {
       <Button v-else label="Open shift" icon="pi pi-play" size="small" @click="shiftDlg = true" :disabled="!online" />
       <Button :icon="big ? 'pi pi-search-minus' : 'pi pi-search-plus'" :label="big ? 'Normal' : 'Big'" size="small" :severity="big ? undefined : 'secondary'" :outlined="!big"
         :aria-pressed="big" v-tooltip.bottom="big ? 'Back to the normal size' : 'Make everything bigger'" @click="big = !big" />
+      <Button v-if="canFullscreen" :icon="fullscreen ? 'pi pi-window-minimize' : 'pi pi-window-maximize'" text rounded :severity="fullscreen ? undefined : 'secondary'"
+        :aria-label="fullscreen ? 'Exit full screen' : 'Full screen'" :aria-pressed="fullscreen" v-tooltip.bottom="fullscreen ? 'Exit full screen (Esc)' : 'Full screen'" data-test="pos-fullscreen" @click="toggleFullscreen" />
       <LangSwitch />
       <Button icon="pi pi-sign-out" text rounded severity="secondary" aria-label="Log out" v-tooltip.bottom="'Log out'" @click="logout" />
     </header>
@@ -1729,40 +1722,6 @@ async function logout() {
     </div>
 
     <!-- Printers of this till -->
-    <Dialog v-model:visible="printersDlg" header="Printers on this till" modal :style="{ width: '520px' }" :breakpoints="{ '560px': '96vw' }" @hide="focusSearch">
-      <div class="form">
-        <Message v-if="qzState === 'on'" severity="success" :closable="false" size="small">QZ Tray is running: slips print straight to the printers below, without a print window.</Message>
-        <Message v-else-if="qzState === 'connecting'" severity="info" :closable="false" size="small">Looking for QZ Tray on this computer…</Message>
-        <Message v-else severity="warn" :closable="false" size="small">
-          QZ Tray is not running on this computer. Install it from qz.io/download and start it, then press Check again.
-          Until then slips use the browser's printing (the default printer).
-        </Message>
-        <div class="field"><label for="pr-receipt">Receipt printer (customer receipt, cashier copy)</label>
-          <Select input-id="pr-receipt" v-model="tillPrinters.receipt" :options="printerOptions" option-label="l" option-value="v" placeholder="Browser printing (default printer)" /></div>
-        <template v-if="stations.length">
-          <div v-for="st in stations" :key="st.id" class="field" data-test="station-printer">
-            <label :for="'pr-st-' + st.id">{{ st.name }} printer <span class="hint">(kitchen tickets for {{ st.name }})</span></label>
-            <div class="row" style="gap: 6px">
-              <Select :input-id="'pr-st-' + st.id" v-model="tillPrinters.stations[st.id]" :options="printerOptions" option-label="l" option-value="v" placeholder="Browser printing (default printer)" style="flex: 1" />
-              <Button label="Test" icon="pi pi-print" severity="secondary" outlined size="small" :loading="printing" @click="testPrint('kitchen', st)" />
-            </div>
-          </div>
-          <span class="hint">Each station prints only its own categories (set in Stores → edit → Printing). Items in no station are not printed.</span>
-        </template>
-        <div v-else class="field"><label for="pr-kitchen">Kitchen printer (kitchen ticket)</label>
-          <Select input-id="pr-kitchen" v-model="tillPrinters.kitchen" :options="printerOptions" option-label="l" option-value="v" placeholder="Browser printing (default printer)" />
-          <span class="hint">Leave on the receipt printer's choice if the kitchen has no printer of its own.</span></div>
-        <div class="small muted">This store prints after each sale: <b>{{ storeSlips.length ? storeSlips.map((k) => ({ customer: 'customer receipt', cashier: 'cashier copy', kitchen: 'kitchen ticket' })[k]).join(', ') : 'nothing' }}</b>{{ (store as any)?.printAuto ? ', automatically' : ', when Print is pressed' }}. Change it in Stores → edit → Printing.</div>
-        <div class="row" style="flex-wrap: wrap; gap: 6px">
-          <Button label="Check again" icon="pi pi-refresh" text size="small" @click="openPrinters" />
-          <span style="flex: 1" />
-          <Button label="Test receipt" icon="pi pi-print" severity="secondary" outlined size="small" :loading="printing" @click="testPrint('customer')" />
-          <Button v-if="!stations.length" label="Test kitchen" icon="pi pi-print" severity="secondary" outlined size="small" :loading="printing" @click="testPrint('kitchen')" />
-          <Button label="Save" icon="pi pi-check" size="small" @click="savePrinterChoice" />
-        </div>
-      </div>
-    </Dialog>
-
     <!-- Member -->
     <Dialog v-model:visible="custDlg" header="Loyalty member" modal :style="{ width: touch ? '760px' : '420px' }" :breakpoints="{ '800px': '98vw' }" @show="newCust.show = false; custField = 'code'">
       <form class="form" @submit.prevent="newCust.show ? createCustomer() : findCustomer()">
@@ -2355,12 +2314,12 @@ async function logout() {
 .otype { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 /* Takeaway / Dine-in: big, easy to hit and to read at a glance */
 .ot-btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 54px; padding: 8px 10px; border-radius: 12px; cursor: pointer;
-  border: 2px solid var(--border); background: var(--surface); color: var(--text-2); font: inherit; font-size: 17px; font-weight: 700; transition: background .12s, border-color .12s; }
-.ot-btn i { font-size: 18px; }
+  border: 2px solid var(--border); background: var(--surface); color: var(--text-2); font: inherit; font-size: 14px; font-weight: 700; transition: background .12s, border-color .12s; }
+.ot-btn i { font-size: 15px; }
 .ot-btn:hover { border-color: var(--p-primary-color); }
 .ot-btn.on { background: var(--p-primary-color); border-color: var(--p-primary-color); color: var(--p-primary-contrast-color, #fff); }
 .ot-btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--p-primary-color) 45%, transparent); outline-offset: 2px; }
-.ot-table { font-size: 14px; font-weight: 800; padding: 2px 9px; border-radius: 999px; background: rgba(255, 255, 255, .22); white-space: nowrap; }
+.ot-table { font-size: 12px; font-weight: 800; padding: 2px 9px; border-radius: 999px; background: rgba(255, 255, 255, .22); white-space: nowrap; }
 .ot-edit { font-size: 13px !important; opacity: .8; }
 .ot-pickup { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 54px; border-radius: 12px; font-weight: 700;
   background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); color: var(--p-primary-color); }
