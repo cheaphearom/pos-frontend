@@ -8,6 +8,12 @@ export function useNotify() {
     success(summary: string, detail?: string) {
       toast.add({ severity: 'success', summary, detail, life: 3000 });
     },
+    info(summary: string, detail?: string) {
+      toast.add({ severity: 'info', summary, detail, life: 3000 });
+    },
+    warn(summary: string, detail?: string) {
+      toast.add({ severity: 'warn', summary, detail, life: 6000 });
+    },
     error(e: unknown) {
       const detail = e instanceof Error ? e.message : String(e);
       toast.add({ severity: 'error', summary: 'Error', detail, life: 6000 });

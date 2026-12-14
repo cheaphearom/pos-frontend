@@ -5,7 +5,7 @@
  * The browser cannot reach a printer's IP by itself: the store's print app sends the slips to these printers.
  * Store managers manage their stores' printers; admins see every store.
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { api } from '@/api/client';
 import type { Store } from '@/api/types';
 import { useNotify } from '@/composables/useNotify';
@@ -16,12 +16,19 @@ type Printer = {
   id: string; storeId: string; name: string; host: string; port: number; paperWidth: number;
   receipts: boolean; kitchen: boolean; stationIds: string[]; openDrawer: boolean; copies: number;
   isActive: boolean; note: string | null; store: { code: string; name: string };
+  reachable: boolean | null; lastCheckAt: string | null; lastError: string | null; lastPrintAt: string | null;
+};
+type Agent = { id: string; storeId: string; name: string; version: string | null; os: string | null; lastSeenAt: string | null; lastIp: string | null; online: boolean };
+type Job = {
+  id: string; storeId: string; printerId: string; kind: string; status: 'QUEUED' | 'SENT' | 'PRINTED' | 'FAILED'; title: string | null;
+  copies: number; attempts: number; error: string | null; createdAt: string; doneAt: string | null; printer: { name: string; host: string; port: number };
 };
 type StoreFull = Store & { kitchenStations?: Station[] };
 
 const notify = useNotify();
 const app = useApp();
 const printers = ref<Printer[]>([]);
+const agents = ref<Agent[]>([]);
 const stores = ref<StoreFull[]>([]);
 const loading = ref(false);
 const ALL = '';
@@ -41,19 +48,22 @@ const groups = computed(() => {
 });
 const receiptCount = (g: { printers: Printer[] }) => g.printers.filter((p) => p.isActive && p.receipts).length;
 
-async function load() {
-  loading.value = true;
+async function load(quiet = false) {
+  if (!quiet) loading.value = true;
   try {
-    const [p, s] = await Promise.all([
-      api.get<Printer[]>(storeFilter.value ? `/printers?storeId=${storeFilter.value}` : '/printers'),
+    const q = storeFilter.value ? `?storeId=${storeFilter.value}` : '';
+    const [p, s, a] = await Promise.all([
+      api.get<Printer[]>(`/printers${q}`),
       api.get<StoreFull[]>('/stores'),
+      api.get<Agent[]>(`/printers/agents${q}`).catch(() => [] as Agent[]),
     ]);
     printers.value = p;
+    agents.value = a;
     stores.value = s.filter((x) => x.isActive || p.some((pr) => pr.storeId === x.id)).sort((a, b) => a.code.localeCompare(b.code));
     if (storeFilter.value && !stores.value.some((x) => x.id === storeFilter.value)) storeFilter.value = ALL;
   } catch (e) { notify.error(e); } finally { loading.value = false; }
 }
-watch(storeFilter, load);
+watch(storeFilter, () => load());
 
 // ── New / edit a printer
 const blank = () => ({
@@ -124,7 +134,108 @@ const usedFor = (p: Printer) => [
   ...(p.kitchen ? (p.stationIds.length ? p.stationIds.map((s) => `Kitchen: ${stationName(p.storeId, s)}`) : ['Kitchen: all tickets']) : []),
 ];
 
-onMounted(load);
+// ── Print app (LOK Print): status, connect code, unlink
+const agentsOf = (storeId: string) => agents.value.filter((a) => a.storeId === storeId);
+const ago = (iso: string | null) => {
+  if (!iso) return 'never';
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(iso).toLocaleString();
+};
+const pair = reactive({ open: false, storeId: '', storeCode: '', code: '', expiresAt: 0, left: 0, linked: '', known: [] as string[] });
+let pairTimer: ReturnType<typeof setInterval> | undefined;
+let pairPoll = 0;
+async function connectApp(store: StoreFull) {
+  try {
+    const r = await api.post<{ code: string; expiresAt: string; storeCode: string }>('/printers/pair-code', { storeId: store.id });
+    Object.assign(pair, { open: true, storeId: store.id, storeCode: r.storeCode, code: r.code, expiresAt: new Date(r.expiresAt).getTime(), linked: '', known: agentsOf(store.id).map((a) => a.id) });
+    tickPair();
+    clearInterval(pairTimer);
+    pairPoll = 0;
+    pairTimer = setInterval(tickPair, 1000);
+  } catch (e) { notify.error(e); }
+}
+async function tickPair() {
+  pair.left = Math.max(0, Math.round((pair.expiresAt - Date.now()) / 1000));
+  if (!pair.open || pair.linked) return stopPair();
+  if (++pairPoll % 3 !== 0) return;
+  try {
+    const a = await api.get<Agent[]>(`/printers/agents?storeId=${pair.storeId}`);
+    const fresh = a.find((x) => !pair.known.includes(x.id));
+    if (fresh) {
+      pair.linked = fresh.name;
+      notify.success('Print app connected', `${fresh.name} · ${pair.storeCode}`);
+      stopPair();
+      load(true);
+    }
+  } catch { /* keep trying */ }
+}
+function stopPair() { clearInterval(pairTimer); pairTimer = undefined; }
+watch(() => pair.open, (o) => { if (!o) stopPair(); });
+const mmss = (n: number) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+
+async function unlinkApp(a: Agent) {
+  if (!confirm(`Unlink the print app "${a.name}"? It stops printing for this store until it is connected again.`)) return;
+  try {
+    await api.del(`/printers/agents/${a.id}`);
+    notify.success('Print app unlinked', a.name);
+    await load(true);
+  } catch (e) { notify.error(e); }
+}
+
+// ── Test print: queues a test page, then watches it for about 20 seconds
+const testing = ref<Record<string, boolean>>({});
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function testPrint(p: Printer) {
+  testing.value[p.id] = true;
+  try {
+    const j = await api.post<Job & { agentOnline: boolean }>(`/printers/${p.id}/test`, {});
+    if (!j.agentOnline) {
+      notify.warn('Test print queued', `The print app of ${p.store.code} is offline. It prints when the app is back online.`);
+      return;
+    }
+    notify.info('Test print sent', p.name);
+    for (let i = 0; i < 20; i++) {
+      await sleep(1000);
+      const s = await api.get<Job>(`/printers/jobs/${j.id}`);
+      if (s.status === 'PRINTED') { notify.success('Test page printed', p.name); break; }
+      if (s.status === 'FAILED') { notify.error(`Test print failed: ${s.error ?? 'printer not reachable'}`); break; }
+    }
+    await load(true);
+  } catch (e) { notify.error(e); } finally { testing.value[p.id] = false; }
+}
+const statusOf = (p: Printer) =>
+  p.reachable === true ? { cls: 'ok', text: 'Reachable' }
+  : p.reachable === false ? { cls: 'bad', text: p.lastError ? `Cannot reach: ${p.lastError}` : 'Cannot reach' }
+  : { cls: 'idle', text: 'Not checked yet' };
+
+// ── Print jobs of a store, with reprint
+const jobs = reactive({ open: false, storeId: '', title: '', rows: [] as Job[], loading: false });
+async function openJobs(store: StoreFull) {
+  Object.assign(jobs, { open: true, storeId: store.id, title: `${store.code} ${store.name}`, rows: [] });
+  await loadJobs();
+}
+async function loadJobs() {
+  jobs.loading = true;
+  try { jobs.rows = await api.get<Job[]>(`/printers/jobs?storeId=${jobs.storeId}&limit=100`); }
+  catch (e) { notify.error(e); } finally { jobs.loading = false; }
+}
+async function reprint(j: Job) {
+  try {
+    await api.post(`/printers/jobs/${j.id}/reprint`, {});
+    notify.success('Sent to print again', j.printer.name);
+    await loadJobs();
+  } catch (e) { notify.error(e); }
+}
+const KIND: Record<string, string> = { RECEIPT: 'Receipt', CASHIER_COPY: 'Cashier copy', KITCHEN: 'Kitchen', REPORT: 'Report', TEST: 'Test page' };
+const STATUS: Record<string, string> = { QUEUED: 'info', SENT: 'warn', PRINTED: 'success', FAILED: 'danger' };
+
+// Refresh status every 15 s while the page is open
+let refresh: ReturnType<typeof setInterval> | undefined;
+onMounted(() => { load(); refresh = setInterval(() => { if (!document.hidden && !dlg.value) load(true); }, 15000); });
+onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
 </script>
 
 <template>
@@ -142,8 +253,9 @@ onMounted(load);
 
     <Message severity="info" class="note" :closable="false">
       <b>How these printers are used:</b> the browser cannot reach a printer's IP by itself, so the store's
-      <b>LOK Print</b> app sends receipts and kitchen tickets to them. Until it is installed, the POS keeps printing
-      through the browser on the till's own printer.
+      <b>LOK Print</b> app sends receipts and kitchen tickets to them. Install it on one Windows PC in the store
+      (run <span class="mono">install.bat</span> as administrator), then click <b>Connect print app</b> on the store and type the code.
+      Until it is connected, the POS keeps printing through the browser on the till's own printer.
     </Message>
 
     <div class="groups">
@@ -155,7 +267,22 @@ onMounted(load);
             <div class="small muted">{{ g.printers.length }} printer(s)</div>
           </div>
           <Tag v-if="g.printers.length && !receiptCount(g)" severity="warn" value="No receipt printer" />
+          <Button icon="pi pi-list" text rounded severity="secondary" :aria-label="`Print jobs of ${g.store.code}`" v-tooltip.top="'Print jobs'" data-test="printer-jobs" @click="openJobs(g.store)" />
           <Button icon="pi pi-plus" text rounded :aria-label="`Add a printer to ${g.store.code}`" v-tooltip.top="'Add a printer'" data-test="printer-add-here" @click="openPrinter(undefined, g.store.id)" />
+        </div>
+
+        <div class="app-line" data-test="print-app">
+          <i class="pi pi-desktop" />
+          <div class="app-list">
+            <span v-if="!agentsOf(g.store.id).length" class="muted" data-test="print-app-none">Print app not connected</span>
+            <span v-for="a in agentsOf(g.store.id)" :key="a.id" class="app" data-test="print-app-agent">
+              <span class="dot" :class="a.online ? 'ok' : 'idle'" />
+              <b>{{ a.name }}</b>
+              <span class="muted small" data-test="print-app-state">{{ a.online ? 'online' : `offline, last seen ${ago(a.lastSeenAt)}` }}<template v-if="a.version"> · v{{ a.version }}</template></span>
+              <Button icon="pi pi-times" text rounded size="small" severity="secondary" :aria-label="`Unlink ${a.name}`" v-tooltip.top="'Unlink'" data-test="print-app-unlink" @click="unlinkApp(a)" />
+            </span>
+          </div>
+          <Button :label="agentsOf(g.store.id).length ? 'Connect another' : 'Connect print app'" icon="pi pi-link" size="small" outlined data-test="print-app-connect" @click="connectApp(g.store)" />
         </div>
 
         <div v-if="!g.printers.length" class="empty small muted">No printers yet. The till prints through the browser.</div>
@@ -164,6 +291,10 @@ onMounted(load);
           <div class="p-main">
             <div class="p-name"><b data-test="printer-name">{{ p.name }}</b> <span v-if="!p.isActive" class="off-tag">off</span></div>
             <div class="p-addr mono" data-test="printer-addr">{{ p.host }}:{{ p.port }}</div>
+            <div class="p-status small" :class="statusOf(p).cls" data-test="printer-status">
+              <span class="dot" :class="statusOf(p).cls" /> {{ statusOf(p).text }}
+              <span v-if="p.lastPrintAt" class="muted"> · last print {{ ago(p.lastPrintAt) }}</span>
+            </div>
             <div class="tags">
               <span v-for="u in usedFor(p)" :key="u" class="tag">{{ u }}</span>
               <span class="tag soft">{{ p.paperWidth }} mm</span>
@@ -173,6 +304,7 @@ onMounted(load);
             <div v-if="p.note" class="small muted">{{ p.note }}</div>
           </div>
           <div class="p-actions">
+            <Button icon="pi pi-print" text rounded severity="secondary" aria-label="Test print" v-tooltip.top="'Test print'" :loading="testing[p.id]" :disabled="!p.isActive" data-test="printer-test" @click="testPrint(p)" />
             <ToggleSwitch :model-value="p.isActive" :aria-label="p.isActive ? 'Switch off' : 'Switch on'" v-tooltip.top="p.isActive ? 'On' : 'Off'" data-test="printer-active" @update:model-value="toggleActive(p)" />
             <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Edit printer" data-test="printer-edit" @click="openPrinter(p)" />
             <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Remove printer" data-test="printer-del" @click="removePrinter(p)" />
@@ -237,6 +369,46 @@ onMounted(load);
         <div class="row" style="justify-content: flex-end"><Button type="submit" label="Save" icon="pi pi-check" :loading="saving" data-test="printer-save" /></div>
       </form>
     </Dialog>
+    <Dialog v-model:visible="pair.open" header="Connect the print app" modal :style="{ width: '460px' }" :breakpoints="{ '500px': '95vw' }">
+      <div class="pair" data-test="pair-dialog">
+        <template v-if="!pair.linked">
+          <p>On a Windows PC in <b>{{ pair.storeCode }}</b>, on the same network as the printers:</p>
+          <ol>
+            <li>Unzip <b>LOK Print</b> and right-click <span class="mono">install.bat</span> → <b>Run as administrator</b>.</li>
+            <li>When it asks for the code, type:</li>
+          </ol>
+          <div class="code mono" :class="{ gone: !pair.left }" data-test="pair-code">{{ pair.code }}</div>
+          <div class="small muted center" data-test="pair-left">{{ pair.left ? `Expires in ${mmss(pair.left)} · waiting for the app…` : 'This code has expired.' }}</div>
+          <div class="row" style="justify-content: center"><Button v-if="!pair.left" label="New code" icon="pi pi-refresh" text @click="connectApp(stores.find((s) => s.id === pair.storeId)!)" /></div>
+        </template>
+        <div v-else class="linked" data-test="pair-linked">
+          <i class="pi pi-check-circle" />
+          <div><b>{{ pair.linked }}</b> is connected to {{ pair.storeCode }}.</div>
+          <div class="small muted">Use <b>Test print</b> on a printer to check it.</div>
+          <Button label="Done" @click="pair.open = false" />
+        </div>
+      </div>
+    </Dialog>
+
+    <Dialog v-model:visible="jobs.open" :header="`Print jobs · ${jobs.title}`" modal :style="{ width: '820px' }" :breakpoints="{ '860px': '96vw' }">
+      <div class="row" style="justify-content: space-between; margin-bottom: 8px">
+        <span class="small muted">Slips of the last 7 days, newest first.</span>
+        <Button icon="pi pi-refresh" text rounded aria-label="Refresh" :loading="jobs.loading" @click="loadJobs" />
+      </div>
+      <DataTable :value="jobs.rows" :loading="jobs.loading" size="small" scrollable scroll-height="60vh" data-test="jobs-table">
+        <template #empty><span class="muted">No print jobs yet.</span></template>
+        <Column header="Time"><template #body="{ data }"><span class="nowrap">{{ new Date(data.createdAt).toLocaleString() }}</span></template></Column>
+        <Column header="Printer"><template #body="{ data }">{{ data.printer.name }}</template></Column>
+        <Column header="Slip"><template #body="{ data }">{{ KIND[data.kind] ?? data.kind }}<div v-if="data.title" class="small muted">{{ data.title }}</div></template></Column>
+        <Column header="Status"><template #body="{ data }">
+          <Tag :severity="STATUS[data.status]" :value="data.status.toLowerCase()" data-test="job-status" />
+          <div v-if="data.error" class="small err">{{ data.error }}</div>
+        </template></Column>
+        <Column style="width: 60px"><template #body="{ data }">
+          <Button v-if="data.status === 'PRINTED' || data.status === 'FAILED'" icon="pi pi-replay" text rounded size="small" aria-label="Print again" v-tooltip.top="'Print again'" data-test="job-reprint" @click="reprint(data)" />
+        </template></Column>
+      </DataTable>
+    </Dialog>
   </div>
 </template>
 
@@ -274,4 +446,23 @@ onMounted(load);
 .sub-field { display: grid; gap: 4px; margin: 0 0 4px 28px; }
 .err { color: var(--bad, #dc2626); }
 .copies { width: 100%; }
+.app-line { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--bg); }
+.app-line > .pi { color: var(--text-2); }
+.app-list { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.app { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: #9ca3af; }
+.dot.ok { background: #16a34a; box-shadow: 0 0 0 3px color-mix(in srgb, #16a34a 22%, transparent); }
+.dot.bad { background: #dc2626; }
+.p-status { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.p-status.ok { color: #16a34a; }
+.p-status.bad { color: var(--bad, #dc2626); }
+.p-status.idle { color: var(--text-2); }
+.pair { display: grid; gap: 10px; }
+.pair ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.code { font-size: 42px; font-weight: 800; letter-spacing: .3em; text-align: center; padding: 14px 0 14px .3em; border-radius: 14px; background: color-mix(in srgb, var(--p-primary-color) 10%, transparent); color: var(--p-primary-color); }
+.code.gone { opacity: .35; text-decoration: line-through; }
+.center { text-align: center; }
+.linked { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 10px 0; }
+.linked .pi { font-size: 40px; color: #16a34a; }
+.nowrap { white-space: nowrap; }
 </style>
