@@ -324,6 +324,16 @@ Log in at http://localhost:5173. The menu adapts to the user's role, and the sto
 chooses which store you are working in. When stores are in zones, the picker lists them under their zone
 (e.g. **Zone 21**: PP01, PP02, PP03, PP04), with the stores in no zone last, and has a search box from 7 stores.
 
+**Menu search:** the box under the logo filters the menu by page name, section or keyword (e.g. `grab` finds
+Delivery partners, `staff` finds Users). **Enter** opens the first match, **Esc** clears it, and **/** anywhere outside
+a text box jumps to it. The logo bar and search stay at the top and the copyright line at the bottom while the menu
+scrolls.
+
+**Icons only:** on a computer, the **☰** button in the top bar switches the sidebar between icons with names and a
+narrow rail of icons only (remembered on that browser). In the rail, hovering an icon shows the page name, and the
+search icon (or **/**) opens the full sidebar with the search box ready. On a phone, **☰** still slides in the full
+menu. Test: `npm run test:nav-search`.
+
 | Page | What you can do | Who |
 |---|---|---|
 | Dashboard | Today vs yesterday, 30-day sales chart, top products, low stock, my shift | everyone (charts: managers) |

@@ -4,7 +4,7 @@ import { CASHIER_PAGES } from '@/utils/cashier';
 import { useDark } from '@/composables/useDark';
 import LangSwitch from '@/components/LangSwitch.vue';
 import { COPYRIGHT } from '@/utils/copyright';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { Role } from '@/api/types';
 import { ROLE_LABEL } from '@/api/types';
@@ -44,48 +44,75 @@ const route = useRoute();
 const router = useRouter();
 const open = ref(false);
 
-interface NavItem { to: string; label: string; icon: string; roles?: Role[]; perm?: string }
+/** Sidebar with details (icon + name) or icons only. The ☰ button switches it on a computer (remembered on this
+ *  browser); on a phone (≤ 900px) the same button slides the full menu in, as before. */
+const MINI_KEY = 'pos.sidebarMini';
+const readMini = () => { try { return localStorage.getItem(MINI_KEY) === '1'; } catch { return false; } };
+const mini = ref(readMini());
+const narrow = ref(false);
+const updateNarrow = () => (narrow.value = window.matchMedia('(max-width: 900px)').matches);
+onMounted(() => { updateNarrow(); window.addEventListener('resize', updateNarrow); });
+onBeforeUnmount(() => window.removeEventListener('resize', updateNarrow));
+/** icons only is a computer thing; the phone menu always shows names */
+const iconsOnly = computed(() => mini.value && !narrow.value);
+function setMini(v: boolean) {
+  mini.value = v;
+  try { localStorage.setItem(MINI_KEY, v ? '1' : '0'); } catch { /* private window: not remembered */ }
+}
+function toggleMenu() {
+  if (narrow.value) open.value = !open.value;
+  else setMini(!mini.value);
+}
+/** icons only: the search icon opens the full sidebar with the search box ready */
+async function openSearch() {
+  setMini(false);
+  await nextTick();
+  navSearch.value?.focus();
+}
+
+/** keywords: other words the sidebar search finds the page by */
+interface NavItem { to: string; label: string; icon: string; roles?: Role[]; perm?: string; keywords?: string }
 const sections: { title: string; items: NavItem[] }[] = [
   { title: 'Overview', items: [
     { to: '/', label: 'Dashboard', icon: 'pi pi-home' },
-    { to: '/reports', label: 'Reports', icon: 'pi pi-chart-bar', roles: ['STORE_MANAGER'] },
+    { to: '/reports', label: 'Reports', icon: 'pi pi-chart-bar', roles: ['STORE_MANAGER'], keywords: 'sales report profit busy hours export' },
   ] },
   { title: 'Selling', items: [
     { to: '/sales', label: 'Sales', icon: 'pi pi-receipt' },
     { to: '/shifts', label: 'Shifts', icon: 'pi pi-clock' },
-    { to: '/z-reports', label: 'End of day (Z)', icon: 'pi pi-lock', roles: ['STORE_MANAGER'] },
-    { to: '/kitchen', label: 'Barista screen', icon: 'pi pi-th-large' },
-    { to: '/customers', label: 'Customers', icon: 'pi pi-heart' },
-    { to: '/wallet-cards', label: 'Wallet cards', icon: 'pi pi-credit-card', roles: ['STORE_MANAGER'] },
+    { to: '/z-reports', label: 'End of day (Z)', icon: 'pi pi-lock', roles: ['STORE_MANAGER'], keywords: 'z report close day x report' },
+    { to: '/kitchen', label: 'Barista screen', icon: 'pi pi-th-large', keywords: 'kitchen queue orders' },
+    { to: '/customers', label: 'Customers', icon: 'pi pi-heart', keywords: 'members loyalty points' },
+    { to: '/wallet-cards', label: 'Wallet cards', icon: 'pi pi-credit-card', roles: ['STORE_MANAGER'], keywords: 'top up balance card' },
   ] },
   { title: 'Catalogue & stock', items: [
-    { to: '/products', label: 'Products', icon: 'pi pi-box' },
+    { to: '/products', label: 'Products', icon: 'pi pi-box', keywords: 'items menu prices photo sku barcode' },
     { to: '/categories', label: 'Categories', icon: 'pi pi-tags', perm: 'catalogue' },
-    { to: '/modifiers', label: 'Drink options', icon: 'pi pi-sliders-v', roles: ['STORE_MANAGER'] },
+    { to: '/modifiers', label: 'Drink options', icon: 'pi pi-sliders-v', roles: ['STORE_MANAGER'], keywords: 'size sugar ice milk add-on modifiers' },
     { to: '/recipes', label: 'Recipes', icon: 'pi pi-book', roles: ['STORE_MANAGER'] },
-    { to: '/production', label: 'Bakery production', icon: 'pi pi-sun' },
-    { to: '/inventory', label: 'Inventory', icon: 'pi pi-warehouse', roles: ['STORE_MANAGER'] },
-    { to: '/transfers', label: 'Transfers', icon: 'pi pi-arrow-right-arrow-left', roles: ['STORE_MANAGER'] },
+    { to: '/production', label: 'Bakery production', icon: 'pi pi-sun', keywords: 'baking waste batch' },
+    { to: '/inventory', label: 'Inventory', icon: 'pi pi-warehouse', roles: ['STORE_MANAGER'], keywords: 'stock count adjust' },
+    { to: '/transfers', label: 'Transfers', icon: 'pi pi-arrow-right-arrow-left', roles: ['STORE_MANAGER'], keywords: 'stock move between stores' },
   ] },
   { title: 'Marketing', items: [
-    { to: '/promotions', label: 'Promotions', icon: 'pi pi-megaphone', roles: ['STORE_MANAGER'] },
+    { to: '/promotions', label: 'Promotions', icon: 'pi pi-megaphone', roles: ['STORE_MANAGER'], keywords: 'discount happy hour buy x get y' },
     { to: '/coupons', label: 'Coupons', icon: 'pi pi-ticket', roles: ['STORE_MANAGER'] },
-    { to: '/vouchers', label: 'Gift vouchers', icon: 'pi pi-gift', roles: ['STORE_MANAGER'] },
-    { to: '/customer-display', label: 'Customer display', icon: 'pi pi-desktop', perm: 'display' },
+    { to: '/vouchers', label: 'Gift vouchers', icon: 'pi pi-gift', roles: ['STORE_MANAGER'], keywords: 'gift card' },
+    { to: '/customer-display', label: 'Customer display', icon: 'pi pi-desktop', perm: 'display', keywords: 'second screen slides' },
   ] },
   { title: 'Purchasing', items: [
-    { to: '/purchase-orders', label: 'Purchase orders', icon: 'pi pi-file-edit', roles: ['STORE_MANAGER'] },
+    { to: '/purchase-orders', label: 'Purchase orders', icon: 'pi pi-file-edit', roles: ['STORE_MANAGER'], keywords: 'buy order receive po' },
     { to: '/suppliers', label: 'Suppliers', icon: 'pi pi-truck', roles: ['STORE_MANAGER'] },
   ] },
   { title: 'Administration', items: [
-    { to: '/users', label: 'Users', icon: 'pi pi-users', roles: ['STORE_MANAGER'] },
+    { to: '/users', label: 'Users', icon: 'pi pi-users', roles: ['STORE_MANAGER'], keywords: 'staff cashier manager accounts generate' },
     { to: '/stores', label: 'Stores', icon: 'pi pi-building', perm: 'stores' },
-    { to: '/zones', label: 'Zones', icon: 'pi pi-map', perm: 'stores' },
-    { to: '/store-groups', label: 'Store groups', icon: 'pi pi-sitemap', perm: 'pricing' },
-    { to: '/delivery-partners', label: 'Delivery partners', icon: 'pi pi-car', perm: 'pricing' },
-    { to: '/audit', label: 'Audit log', icon: 'pi pi-shield', roles: ['STORE_MANAGER'] },
-    { to: '/integrations', label: 'Integrations', icon: 'pi pi-link', perm: 'integrations' },
-    { to: '/monitor', label: 'System monitor', icon: 'pi pi-chart-line', perm: 'monitor' },
+    { to: '/zones', label: 'Zones', icon: 'pi pi-map', perm: 'stores', keywords: 'area region' },
+    { to: '/store-groups', label: 'Store groups', icon: 'pi pi-sitemap', perm: 'pricing', keywords: 'group prices' },
+    { to: '/delivery-partners', label: 'Delivery partners', icon: 'pi pi-car', perm: 'pricing', keywords: 'grab foodpanda nham24 payouts' },
+    { to: '/audit', label: 'Audit log', icon: 'pi pi-shield', roles: ['STORE_MANAGER'], keywords: 'history security' },
+    { to: '/integrations', label: 'Integrations', icon: 'pi pi-link', perm: 'integrations', keywords: 'api keys webhooks' },
+    { to: '/monitor', label: 'System monitor', icon: 'pi pi-chart-line', perm: 'monitor', keywords: 'telegram health logs' },
   ] },
 ];
 const visible = computed(() =>
@@ -97,6 +124,36 @@ const visible = computed(() =>
  *  with a "Back to POS" button and links to their pages. */
 const cashier = computed(() => auth.role === 'CASHIER');
 const cashierLinks = computed(() => visible.value.flatMap((s) => s.items));
+/** Sidebar search: filters the menu by page name, section or keyword. Enter opens the first match, Esc clears,
+ *  "/" anywhere (outside a text box) jumps to it. */
+const navQuery = ref('');
+const navSearch = ref<HTMLInputElement | null>(null);
+const shown = computed(() => {
+  const words = navQuery.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return visible.value;
+  return visible.value
+    .map((s) => ({ ...s, items: s.items.filter((i) => { const hay = `${i.label} ${s.title} ${i.keywords ?? ''}`.toLowerCase(); return words.every((w) => hay.includes(w)); }) }))
+    .filter((s) => s.items.length);
+});
+function openFirst() {
+  const first = shown.value[0]?.items[0];
+  if (!first) return;
+  navQuery.value = '';
+  navSearch.value?.blur();
+  router.push(first.to);
+}
+function clearNav() { navQuery.value = ''; navSearch.value?.blur(); }
+function onSlash(e: KeyboardEvent) {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || cashier.value) return;
+  const t = e.target as HTMLElement;
+  if (t?.closest('input, textarea, select, [contenteditable="true"], .p-dialog')) return;
+  e.preventDefault();
+  if (narrow.value) open.value = true; // on a phone the menu slides in first
+  if (iconsOnly.value) { openSearch(); return; }
+  navSearch.value?.focus();
+}
+onMounted(() => window.addEventListener('keydown', onSlash));
+onBeforeUnmount(() => window.removeEventListener('keydown', onSlash));
 const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to));
 
 /** The store picker: stores listed under their zone (e.g. Zone 21), stores in no zone last. A plain list when no store has a zone. */
@@ -124,18 +181,29 @@ async function logout() {
 </script>
 
 <template>
-  <div class="shell" :class="{ open, cashier }">
+  <div class="shell" :class="{ open, cashier, mini: iconsOnly }">
     <aside v-if="!cashier" class="sidebar">
-      <div class="brand"><img class="wordmark" src="/logo_white.svg" alt="LOK លក់" /><small>{{ app.currentStore?.name }}</small></div>
+      <div class="brand"><span class="logo-clip"><img class="wordmark" src="/logo_white.svg" alt="LOK លក់" /></span><small>{{ app.currentStore?.name }}</small></div>
+      <div v-if="iconsOnly" class="nav-search mini-search">
+        <button type="button" class="nav-item search-btn" aria-label="Search menu" v-tooltip.right="'Search menu  /'" data-test="nav-search-mini" @click="openSearch"><i class="pi pi-search" /></button>
+      </div>
+      <div v-else class="nav-search">
+        <i class="pi pi-search" />
+        <input ref="navSearch" v-model="navQuery" type="search" placeholder="Search menu" aria-label="Search menu" data-test="nav-search"
+          @keydown.enter.prevent="openFirst" @keydown.esc.prevent="clearNav" />
+        <kbd v-if="!navQuery">/</kbd>
+      </div>
       <nav>
-        <div v-for="s in visible" :key="s.title" class="nav-section">
+        <div v-if="!shown.length" class="nav-none" data-test="nav-none">No page matches "{{ navQuery.trim() }}"</div>
+        <div v-for="s in shown" :key="s.title" class="nav-section">
           <div class="nav-title">{{ s.title }}</div>
-          <RouterLink v-for="i in s.items" :key="i.to" :to="i.to" class="nav-item" :class="{ active: isActive(i.to) }">
-            <i :class="i.icon" /> {{ i.label }}
+          <RouterLink v-for="i in s.items" :key="i.to" :to="i.to" class="nav-item" :class="{ active: isActive(i.to) }"
+            :aria-label="iconsOnly ? i.label : undefined" v-tooltip.right="iconsOnly ? i.label : null">
+            <i :class="i.icon" /> <span class="nav-label">{{ i.label }}</span>
           </RouterLink>
         </div>
       </nav>
-      <p class="side-copy">{{ COPYRIGHT }}</p>
+      <p class="side-copy" data-test="side-copy" :title="iconsOnly ? COPYRIGHT : undefined"><span>{{ iconsOnly ? '©' : COPYRIGHT }}</span></p>
     </aside>
     <div v-if="!cashier" class="backdrop" @click="open = false" />
 
@@ -147,7 +215,9 @@ async function logout() {
             <RouterLink v-for="i in cashierLinks" :key="i.to" :to="i.to" class="c-link" :class="{ active: isActive(i.to) }"><i :class="i.icon" /> {{ i.label }}</RouterLink>
           </nav>
         </template>
-        <Button v-else icon="pi pi-bars" text rounded class="menu-btn" aria-label="Menu" @click="open = !open" />
+        <Button v-else icon="pi pi-bars" text rounded class="menu-btn"
+          :aria-label="narrow ? 'Menu' : iconsOnly ? 'Show menu names' : 'Icons only'" v-tooltip.bottom="narrow ? null : iconsOnly ? 'Show menu names' : 'Icons only'"
+          data-test="menu-toggle" @click="toggleMenu" />
         <div v-if="!cashier || app.stores.length > 1" class="store-pick">
           <i class="pi pi-building muted" />
           <Select
@@ -197,10 +267,35 @@ async function logout() {
 .zone-head { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3, #888); }
 .sidebar {
   width: 236px; flex-shrink: 0; background: var(--sidebar); color: var(--sidebar-text);
-  position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 16px 12px;
+  position: sticky; top: 0; height: 100vh; overflow-y: auto; overflow-x: hidden; padding: 16px 12px;
+  display: flex; flex-direction: column;
   scrollbar-width: none; /* still scrolls, but no visible bar (Firefox, Chrome, Edge) */
 }
-.side-copy { margin: 18px 8px 4px; font-size: 11px; line-height: 1.4; color: var(--sidebar-text); opacity: .55; }
+.sidebar > nav { flex-shrink: 0; }
+/* under the logo bar, stays with it while the menu scrolls */
+.nav-search {
+  position: sticky; top: 25px; z-index: 2; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
+  margin: -12px -12px 10px; padding: 10px 14px 10px; background: var(--sidebar);
+}
+.nav-search i { position: absolute; left: 26px; font-size: 13px; opacity: .55; pointer-events: none; }
+.nav-search input {
+  flex: 1; min-width: 0; height: 34px; padding: 0 30px 0 34px; border-radius: 8px; font: inherit; font-size: 13.5px;
+  color: #fff; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .1); outline: none;
+}
+.nav-search input::placeholder { color: var(--sidebar-text); opacity: .6; }
+.nav-search input:focus { border-color: rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .11); }
+.nav-search input::-webkit-search-cancel-button { filter: invert(1); opacity: .6; cursor: pointer; }
+.nav-search kbd {
+  position: absolute; right: 22px; font: 600 11px/1 inherit; padding: 3px 6px; border-radius: 4px;
+  color: var(--sidebar-text); opacity: .6; border: 1px solid rgba(255, 255, 255, .2); pointer-events: none;
+}
+.nav-none { padding: 8px 10px; font-size: 13px; opacity: .6; }
+/* stays at the bottom while the menu scrolls, like the logo bar at the top; sidebar colour behind it */
+.side-copy {
+  position: sticky; bottom: -16px; z-index: 2; flex-shrink: 0; margin: auto -12px -16px; padding: 12px 20px 14px;
+  font-size: 11px; line-height: 1.4; color: var(--sidebar-text); background: var(--sidebar); border-top: 1px solid rgba(255, 255, 255, .08);
+}
+.side-copy span { opacity: .55; }
 .sidebar::-webkit-scrollbar { display: none; } /* older Chrome / Edge / Safari */
 /* stays at the top while the menu scrolls; same height as the top bar; sidebar colour (darker in dark mode) */
 .brand {
@@ -218,9 +313,23 @@ async function logout() {
 }
 .nav-item i { width: 18px; text-align: center; opacity: .8; }
 .nav-item:hover { background: rgba(255, 255, 255, .06); color: #fff; }
-.nav-item.active { background: rgba(200, 137, 63, .18); color: #fff; font-weight: 650; }
-.nav-item.active i { opacity: 1; color: var(--accent-2); }
-.nav-item.active::before { content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: var(--accent-2); }
+/* the open page: a tab in the page colour that runs to the sidebar's edge and curves out into the page above and
+   below it (two corner pieces whose shadow fills the outside of a quarter circle; no images) */
+.nav-item.active {
+  --tab: var(--bg); --r: 16px;
+  background: var(--tab); color: var(--p-primary-color); font-weight: 650;
+  margin-right: -12px; border-radius: 22px 0 0 22px; z-index: 1;
+}
+.nav-item.active i { opacity: 1; color: var(--p-primary-color); }
+.nav-item.active::before, .nav-item.active::after {
+  content: ''; position: absolute; right: 0; width: var(--r); height: var(--r); background: transparent; pointer-events: none;
+}
+.nav-item.active::before { top: calc(-1 * var(--r)); border-bottom-right-radius: var(--r); box-shadow: calc(var(--r) / 2) calc(var(--r) / 2) 0 calc(var(--r) / 2) var(--tab); }
+.nav-item.active::after { bottom: calc(-1 * var(--r)); border-top-right-radius: var(--r); box-shadow: calc(var(--r) / 2) calc(var(--r) / -2) 0 calc(var(--r) / 2) var(--tab); }
+.nav-item.active:hover { background: var(--tab); color: var(--p-primary-color); }
+/* dark mode: the page colour is dark, so the tab's text is light and its icon bright blue */
+.app-dark .nav-item.active, .app-dark .nav-item.active:hover { color: var(--text); }
+.app-dark .nav-item.active i { color: var(--accent-2); }
 .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--p-primary-color); color: #fff; font-weight: 800; font-size: 13px; flex-shrink: 0; }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar {
@@ -233,7 +342,24 @@ async function logout() {
 .user { text-align: right; line-height: 1.2; margin-left: 6px; }
 .user .name { font-weight: 600; }
 .user .role { font-size: 12px; color: var(--text-2); }
-.menu-btn { display: none; }
+.menu-btn { display: inline-flex; }
+.sidebar { transition: width .15s ease; }
+.logo-clip { display: block; flex-shrink: 0; }
+/* icons only (computer): a narrow rail; names show as tooltips */
+.mini .sidebar { width: 68px; padding-left: 10px; padding-right: 10px; }
+.mini .brand { justify-content: center; padding: 0; margin-left: -10px; margin-right: -10px; }
+.mini .brand small { display: none; }
+.mini .logo-clip { width: 35px; height: 40px; overflow: hidden; }
+.mini .logo-clip .wordmark { margin-left: -3px; }
+.mini .nav-search { margin-left: -10px; margin-right: -10px; padding: 10px; justify-content: center; }
+.mini .nav-title { height: 1px; padding: 0; margin: 4px 8px 8px; background: rgba(255, 255, 255, .1); font-size: 0; }
+.mini .nav-item { justify-content: center; padding: 10px 0; gap: 0; }
+.mini .nav-item i { font-size: 16px; }
+.mini .nav-label { display: none; }
+.mini .nav-item.active { margin-right: -10px; margin-left: 2px; border-radius: 18px 0 0 18px; }
+.mini .side-copy { margin-left: -10px; margin-right: -10px; padding: 12px 0 14px; text-align: center; }
+.search-btn { width: 100%; height: 36px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .07); cursor: pointer; font: inherit; }
+.mini-search .search-btn i { position: static; opacity: .8; font-size: 14px; }
 .cashier-links { display: flex; gap: 4px; margin-left: 8px; overflow-x: auto; scrollbar-width: none; }
 .c-link { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 9px; color: var(--text-2); text-decoration: none; font-weight: 600; white-space: nowrap; }
 .c-link:hover { background: var(--bg); }
