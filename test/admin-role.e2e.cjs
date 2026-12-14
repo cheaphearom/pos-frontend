@@ -7,6 +7,8 @@
 const { chromium } = require('playwright');
 const OUT = process.env.SHOTS_DIR ? process.env.SHOTS_DIR + '/' : null;
 const W = 'http://localhost:4173', API = 'http://localhost:3000/api/v1';
+// one tick box per admin permission in the app (src/utils/permissions.ts)
+const PERMS = (require('fs').readFileSync(require('path').join(__dirname, '../src/utils/permissions.ts'), 'utf8').match(/\{ key: '/g) || []).length;
 let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + msg); if (!c) fails++; };
 (async () => {
   const call = async (m, p, tok, body) => {
@@ -37,7 +39,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await dlg.locator('.field', { hasText: 'Role *' }).locator('.p-select').click(); await sa.waitForTimeout(200);
   await sa.locator('.p-select-overlay .p-select-option', { hasText: /^Admin$/ }).click(); await sa.waitForTimeout(300);
   ok(await dlg.locator('.field', { hasText: 'Stores *' }).count() === 0, 'Admin: no store list (all stores)');
-  ok(await dlg.locator('[data-test=admin-perms] input[type=checkbox]').count() === 9, 'super admin sees 9 permission tick boxes');
+  ok(await dlg.locator('[data-test=admin-perms] input[type=checkbox]').count() === PERMS, `super admin sees ${PERMS} permission tick boxes (one per admin permission)`);
   await dlg.locator('label.perm', { hasText: 'Categories, drink options & recipes' }).locator('.p-checkbox').click();
   if (OUT) await dlg.screenshot({ path: OUT + 'admin1-new.png' });
   await dlg.getByRole('button', { name: 'Save' }).click(); await sa.waitForTimeout(1000);
