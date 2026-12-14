@@ -4,7 +4,7 @@ import { CASHIER_PAGES } from '@/utils/cashier';
 import { useDark } from '@/composables/useDark';
 import LangSwitch from '@/components/LangSwitch.vue';
 import { COPYRIGHT } from '@/utils/copyright';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { Role } from '@/api/types';
 import { ROLE_LABEL } from '@/api/types';
@@ -43,6 +43,32 @@ const app = useApp();
 const route = useRoute();
 const router = useRouter();
 const open = ref(false);
+
+/** Sidebar with details (icon + name) or icons only. The ☰ button switches it on a computer (remembered on this
+ *  browser); on a phone (≤ 900px) the same button slides the full menu in, as before. */
+const MINI_KEY = 'pos.sidebarMini';
+const readMini = () => { try { return localStorage.getItem(MINI_KEY) === '1'; } catch { return false; } };
+const mini = ref(readMini());
+const narrow = ref(false);
+const updateNarrow = () => (narrow.value = window.matchMedia('(max-width: 900px)').matches);
+onMounted(() => { updateNarrow(); window.addEventListener('resize', updateNarrow); });
+onBeforeUnmount(() => window.removeEventListener('resize', updateNarrow));
+/** icons only is a computer thing; the phone menu always shows names */
+const iconsOnly = computed(() => mini.value && !narrow.value);
+function setMini(v: boolean) {
+  mini.value = v;
+  try { localStorage.setItem(MINI_KEY, v ? '1' : '0'); } catch { /* private window: not remembered */ }
+}
+function toggleMenu() {
+  if (narrow.value) open.value = !open.value;
+  else setMini(!mini.value);
+}
+/** icons only: the search icon opens the full sidebar with the search box ready */
+async function openSearch() {
+  setMini(false);
+  await nextTick();
+  navSearch.value?.focus();
+}
 
 /** keywords: other words the sidebar search finds the page by */
 interface NavItem { to: string; label: string; icon: string; roles?: Role[]; perm?: string; keywords?: string }
@@ -122,7 +148,8 @@ function onSlash(e: KeyboardEvent) {
   const t = e.target as HTMLElement;
   if (t?.closest('input, textarea, select, [contenteditable="true"], .p-dialog')) return;
   e.preventDefault();
-  open.value = true; // on a phone the menu slides in first
+  if (narrow.value) open.value = true; // on a phone the menu slides in first
+  if (iconsOnly.value) { openSearch(); return; }
   navSearch.value?.focus();
 }
 onMounted(() => window.addEventListener('keydown', onSlash));
@@ -154,10 +181,13 @@ async function logout() {
 </script>
 
 <template>
-  <div class="shell" :class="{ open, cashier }">
+  <div class="shell" :class="{ open, cashier, mini: iconsOnly }">
     <aside v-if="!cashier" class="sidebar">
-      <div class="brand"><img class="wordmark" src="/logo_white.svg" alt="LOK លក់" /><small>{{ app.currentStore?.name }}</small></div>
-      <div class="nav-search">
+      <div class="brand"><span class="logo-clip"><img class="wordmark" src="/logo_white.svg" alt="LOK លក់" /></span><small>{{ app.currentStore?.name }}</small></div>
+      <div v-if="iconsOnly" class="nav-search mini-search">
+        <button type="button" class="nav-item search-btn" aria-label="Search menu" v-tooltip.right="'Search menu  /'" data-test="nav-search-mini" @click="openSearch"><i class="pi pi-search" /></button>
+      </div>
+      <div v-else class="nav-search">
         <i class="pi pi-search" />
         <input ref="navSearch" v-model="navQuery" type="search" placeholder="Search menu" aria-label="Search menu" data-test="nav-search"
           @keydown.enter.prevent="openFirst" @keydown.esc.prevent="clearNav" />
@@ -167,12 +197,13 @@ async function logout() {
         <div v-if="!shown.length" class="nav-none" data-test="nav-none">No page matches "{{ navQuery.trim() }}"</div>
         <div v-for="s in shown" :key="s.title" class="nav-section">
           <div class="nav-title">{{ s.title }}</div>
-          <RouterLink v-for="i in s.items" :key="i.to" :to="i.to" class="nav-item" :class="{ active: isActive(i.to) }">
-            <i :class="i.icon" /> {{ i.label }}
+          <RouterLink v-for="i in s.items" :key="i.to" :to="i.to" class="nav-item" :class="{ active: isActive(i.to) }"
+            :aria-label="iconsOnly ? i.label : undefined" v-tooltip.right="iconsOnly ? i.label : null">
+            <i :class="i.icon" /> <span class="nav-label">{{ i.label }}</span>
           </RouterLink>
         </div>
       </nav>
-      <p class="side-copy" data-test="side-copy"><span>{{ COPYRIGHT }}</span></p>
+      <p class="side-copy" data-test="side-copy" :title="iconsOnly ? COPYRIGHT : undefined"><span>{{ iconsOnly ? '©' : COPYRIGHT }}</span></p>
     </aside>
     <div v-if="!cashier" class="backdrop" @click="open = false" />
 
@@ -184,7 +215,9 @@ async function logout() {
             <RouterLink v-for="i in cashierLinks" :key="i.to" :to="i.to" class="c-link" :class="{ active: isActive(i.to) }"><i :class="i.icon" /> {{ i.label }}</RouterLink>
           </nav>
         </template>
-        <Button v-else icon="pi pi-bars" text rounded class="menu-btn" aria-label="Menu" @click="open = !open" />
+        <Button v-else icon="pi pi-bars" text rounded class="menu-btn"
+          :aria-label="narrow ? 'Menu' : iconsOnly ? 'Show menu names' : 'Icons only'" v-tooltip.bottom="narrow ? null : iconsOnly ? 'Show menu names' : 'Icons only'"
+          data-test="menu-toggle" @click="toggleMenu" />
         <div v-if="!cashier || app.stores.length > 1" class="store-pick">
           <i class="pi pi-building muted" />
           <Select
@@ -295,7 +328,24 @@ async function logout() {
 .user { text-align: right; line-height: 1.2; margin-left: 6px; }
 .user .name { font-weight: 600; }
 .user .role { font-size: 12px; color: var(--text-2); }
-.menu-btn { display: none; }
+.menu-btn { display: inline-flex; }
+.sidebar { transition: width .15s ease; }
+.logo-clip { display: block; flex-shrink: 0; }
+/* icons only (computer): a narrow rail; names show as tooltips */
+.mini .sidebar { width: 68px; padding-left: 10px; padding-right: 10px; }
+.mini .brand { justify-content: center; padding: 0; margin-left: -10px; margin-right: -10px; }
+.mini .brand small { display: none; }
+.mini .logo-clip { width: 35px; height: 40px; overflow: hidden; }
+.mini .logo-clip .wordmark { margin-left: -3px; }
+.mini .nav-search { margin-left: -10px; margin-right: -10px; padding: 10px; justify-content: center; }
+.mini .nav-title { height: 1px; padding: 0; margin: 4px 8px 8px; background: rgba(255, 255, 255, .1); font-size: 0; }
+.mini .nav-item { justify-content: center; padding: 10px 0; gap: 0; }
+.mini .nav-item i { font-size: 16px; }
+.mini .nav-label { display: none; }
+.mini .nav-item.active::before { left: -10px; }
+.mini .side-copy { margin-left: -10px; margin-right: -10px; padding: 12px 0 14px; text-align: center; }
+.search-btn { width: 100%; height: 36px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .07); cursor: pointer; font: inherit; }
+.mini-search .search-btn i { position: static; opacity: .8; font-size: 14px; }
 .cashier-links { display: flex; gap: 4px; margin-left: 8px; overflow-x: auto; scrollbar-width: none; }
 .c-link { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 9px; color: var(--text-2); text-decoration: none; font-weight: 600; white-space: nowrap; }
 .c-link:hover { background: var(--bg); }
