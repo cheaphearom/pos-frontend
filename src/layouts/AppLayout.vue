@@ -267,7 +267,7 @@ async function logout() {
 .zone-head { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3, #888); }
 .sidebar {
   width: 236px; flex-shrink: 0; background: var(--sidebar); color: var(--sidebar-text);
-  position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 16px 12px;
+  position: sticky; top: 0; height: 100vh; overflow-y: auto; overflow-x: hidden; padding: 16px 12px;
   display: flex; flex-direction: column;
   scrollbar-width: none; /* still scrolls, but no visible bar (Firefox, Chrome, Edge) */
 }
@@ -313,9 +313,23 @@ async function logout() {
 }
 .nav-item i { width: 18px; text-align: center; opacity: .8; }
 .nav-item:hover { background: rgba(255, 255, 255, .06); color: #fff; }
-.nav-item.active { background: rgba(200, 137, 63, .18); color: #fff; font-weight: 650; }
-.nav-item.active i { opacity: 1; color: var(--accent-2); }
-.nav-item.active::before { content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 4px; border-radius: 0 4px 4px 0; background: var(--accent-2); }
+/* the open page: a tab in the page colour that runs to the sidebar's edge and curves out into the page above and
+   below it (two corner pieces whose shadow fills the outside of a quarter circle; no images) */
+.nav-item.active {
+  --tab: var(--bg); --r: 16px;
+  background: var(--tab); color: var(--p-primary-color); font-weight: 650;
+  margin-right: -12px; border-radius: 22px 0 0 22px; z-index: 1;
+}
+.nav-item.active i { opacity: 1; color: var(--p-primary-color); }
+.nav-item.active::before, .nav-item.active::after {
+  content: ''; position: absolute; right: 0; width: var(--r); height: var(--r); background: transparent; pointer-events: none;
+}
+.nav-item.active::before { top: calc(-1 * var(--r)); border-bottom-right-radius: var(--r); box-shadow: calc(var(--r) / 2) calc(var(--r) / 2) 0 calc(var(--r) / 2) var(--tab); }
+.nav-item.active::after { bottom: calc(-1 * var(--r)); border-top-right-radius: var(--r); box-shadow: calc(var(--r) / 2) calc(var(--r) / -2) 0 calc(var(--r) / 2) var(--tab); }
+.nav-item.active:hover { background: var(--tab); color: var(--p-primary-color); }
+/* dark mode: the page colour is dark, so the tab's text is light and its icon bright blue */
+.app-dark .nav-item.active, .app-dark .nav-item.active:hover { color: var(--text); }
+.app-dark .nav-item.active i { color: var(--accent-2); }
 .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--p-primary-color); color: #fff; font-weight: 800; font-size: 13px; flex-shrink: 0; }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar {
@@ -342,7 +356,7 @@ async function logout() {
 .mini .nav-item { justify-content: center; padding: 10px 0; gap: 0; }
 .mini .nav-item i { font-size: 16px; }
 .mini .nav-label { display: none; }
-.mini .nav-item.active::before { left: -10px; }
+.mini .nav-item.active { margin-right: -10px; margin-left: 2px; border-radius: 18px 0 0 18px; }
 .mini .side-copy { margin-left: -10px; margin-right: -10px; padding: 12px 0 14px; text-align: center; }
 .search-btn { width: 100%; height: 36px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .07); cursor: pointer; font: inherit; }
 .mini-search .search-btn i { position: static; opacity: .8; font-size: 14px; }
