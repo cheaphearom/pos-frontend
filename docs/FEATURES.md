@@ -79,7 +79,7 @@ Orders that come in through a delivery app are rung up at the POS like a sale, a
 
 Prices: **partner price in the store's group → store group price → normal price**. They are set on the product screen
 (see *Prices* below). Partner orders work offline too: the partner list and prices are in the POS's saved catalogue.
-**BROWN App orders** arrive by themselves (no cashier): on the barista screen they carry a brown "BROWN App #order" chip, and in Sales the BROWN tag with the order number and "BROWN App" as cashier. Moving the ticket on the barista screen tells the BROWN App (preparing, ready, collected).
+**BROWN App orders** arrive by themselves (no cashier): on the barista screen they carry a brown "BROWN App #order" chip, and in Sales the BROWN tag with the order number and "BROWN App" as cashier. Moving the ticket on the barista screen tells the BROWN App (preparing, ready, collected). If the customer cancels in the app before the barista starts, the ticket leaves the screen and the sale is voided by itself.
 
 Held carts keep the partner. The Held list has tabs: All, Dine-in, Takeaway, Delivery partner and App pickup (BROWN App online orders).
 
@@ -302,6 +302,9 @@ Super admins create promotions on the **Promotions** page. They apply automatica
 Each promotion targets **all products**, chosen **categories** and/or **products**, and can be limited to
 **stores**, a **start/end date**, **days of the week** and **hours** (happy hour, e.g. 17:00–19:00 or 22:00–02:00).
 Times use `REPORT_TIMEZONE`. Every item gets the single best deal (priority breaks ties).
+**Sold on** chooses where it applies: **POS tills** (the tills and the store's own online orders), **BROWN App**
+(checkout prices and orders from the BROWN App), or both. New promotions start as POS tills only, and the list has a
+Sold on column. A promotion must be sold somewhere.
 The receipt shows the promotion and the **Reports** page shows how much each promotion gave away.
 
 The rules live in one file, `pos-backend src/promotions/engine.ts`, which **both the API and the POS import**,
