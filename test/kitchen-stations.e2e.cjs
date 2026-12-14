@@ -53,13 +53,8 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   const pos = await login('cashier1@pos.local');
   await pos.waitForSelector('.tile'); await pos.waitForTimeout(800);
   if (await pos.getByRole('button', { name: 'Open shift' }).count()) { await pos.getByRole('button', { name: 'Open shift' }).click(); await pos.locator('.p-dialog input').first().fill('50'); await pos.locator('.p-dialog button[type=submit]').click(); await pos.waitForTimeout(600); }
-  // printers dialog: one printer per station
-  const printersBtn = pos.getByRole('button', { name: 'Printers', exact: true });
-  await printersBtn.click(); await pos.waitForTimeout(800);
-  const labels = await pos.locator('[data-test=station-printer] label').allInnerTexts();
-  ok(labels.length === 2 && /^Bar printer/.test(labels[0]) && /^Kitchen printer/.test(labels[1]), 'Printers dialog: a printer for Bar and for Kitchen (' + labels.map((l) => l.split(' (')[0]).join(', ') + ')');
-  if (OUT) await pos.locator('.p-dialog').screenshot({ path: OUT + 'ks2-printers.png' });
-  await pos.keyboard.press('Escape'); await pos.waitForTimeout(300);
+  // printers are set up by the admin (Printers page), not on the till
+  ok(await pos.getByRole('button', { name: 'Printers', exact: true }).count() === 0, 'the POS has no Printers button (printers are set in the admin)');
 
   for (const n of ['Coca-Cola', 'Butter Croissant', 'Bananas']) { await pos.locator('.tile', { hasText: n }).first().click(); await pos.waitForTimeout(250); }
   await pos.keyboard.press('F9'); await pos.waitForSelector('.pay'); await pos.locator('.quick button').first().click();
