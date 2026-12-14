@@ -256,7 +256,10 @@ async function logout() {
         <Message v-if="!app.stores.length" severity="warn" class="page">
           You are not assigned to any store yet. Ask an administrator to add you to a store.
         </Message>
-        <RouterView :key="app.currentStoreId ?? 'none'" />
+        <!-- each page (and each store switch) rises in softly -->
+        <RouterView v-slot="{ Component, route }">
+          <div :key="`${app.currentStoreId ?? 'none'}:${route.path}`" class="page-in"><component :is="Component" /></div>
+        </RouterView>
       </main>
     </div>
   </div>
@@ -289,7 +292,8 @@ async function logout() {
   position: absolute; right: 22px; font: 600 11px/1 inherit; padding: 3px 6px; border-radius: 4px;
   color: var(--sidebar-text); opacity: .6; border: 1px solid rgba(255, 255, 255, .2); pointer-events: none;
 }
-.nav-none { padding: 8px 10px; font-size: 13px; opacity: .6; }
+.nav-none { padding: 8px 10px; font-size: 13px; opacity: .6; animation: fade-in .25s ease both; }
+.nav-section { animation: fade-in .25s ease both; }
 /* stays at the bottom while the menu scrolls, like the logo bar at the top; sidebar colour behind it */
 .side-copy {
   position: sticky; bottom: -16px; z-index: 2; flex-shrink: 0; margin: auto -12px -16px; padding: 12px 20px 14px;
@@ -309,18 +313,23 @@ async function logout() {
 .nav-title { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; opacity: .5; padding: 6px 10px; }
 .nav-item {
   position: relative; display: flex; align-items: center; gap: 11px; padding: 9px 10px; border-radius: 9px;
-  color: var(--sidebar-text); text-decoration: none; font-weight: 500; transition: background .12s;
+  color: var(--sidebar-text); text-decoration: none; font-weight: 500;
+  transition: background .2s ease, color .2s ease, padding .2s ease;
 }
-.nav-item i { width: 18px; text-align: center; opacity: .8; }
+.nav-item i { width: 18px; text-align: center; opacity: .8; transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), opacity .2s, color .2s; }
+.nav-item:hover i { transform: scale(1.15); opacity: 1; }
+.nav-item:active { transform: scale(.97); }
 .nav-item:hover { background: rgba(255, 255, 255, .06); color: #fff; }
+.shell:not(.mini) .nav-item:not(.active):hover { padding-left: 14px; }
 /* the open page: a tab in the page colour that runs to the sidebar's edge and curves out into the page above and
    below it (two corner pieces whose shadow fills the outside of a quarter circle; no images) */
 .nav-item.active {
   --tab: var(--bg); --r: 16px;
   background: var(--tab); color: var(--p-primary-color); font-weight: 650;
   margin-right: -12px; border-radius: 22px 0 0 22px; z-index: 1;
+  animation: tab-in .32s cubic-bezier(.22, 1, .36, 1);
 }
-.nav-item.active i { opacity: 1; color: var(--p-primary-color); }
+.nav-item.active i { opacity: 1; color: var(--p-primary-color); animation: icon-pop .4s .08s cubic-bezier(.34, 1.56, .64, 1) both; }
 .nav-item.active::before, .nav-item.active::after {
   content: ''; position: absolute; right: 0; width: var(--r); height: var(--r); background: transparent; pointer-events: none;
 }
@@ -343,7 +352,8 @@ async function logout() {
 .user .name { font-weight: 600; }
 .user .role { font-size: 12px; color: var(--text-2); }
 .menu-btn { display: inline-flex; }
-.sidebar { transition: width .15s ease; }
+.sidebar { transition: width .25s cubic-bezier(.22, 1, .36, 1), padding .25s cubic-bezier(.22, 1, .36, 1); }
+.nav-label { display: inline-block; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; transition: opacity .2s ease .08s, max-width .25s ease; }
 .logo-clip { display: block; flex-shrink: 0; }
 /* icons only (computer): a narrow rail; names show as tooltips */
 .mini .sidebar { width: 68px; padding-left: 10px; padding-right: 10px; }
@@ -355,7 +365,7 @@ async function logout() {
 .mini .nav-title { height: 1px; padding: 0; margin: 4px 8px 8px; background: rgba(255, 255, 255, .1); font-size: 0; }
 .mini .nav-item { justify-content: center; padding: 10px 0; gap: 0; }
 .mini .nav-item i { font-size: 16px; }
-.mini .nav-label { display: none; }
+.mini .nav-label { opacity: 0; max-width: 0; transition: none; }
 .mini .nav-item.active { margin-right: -10px; margin-left: 2px; border-radius: 18px 0 0 18px; }
 .mini .side-copy { margin-left: -10px; margin-right: -10px; padding: 12px 0 14px; text-align: center; }
 .search-btn { width: 100%; height: 36px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .07); cursor: pointer; font: inherit; }
@@ -382,5 +392,17 @@ async function logout() {
   .topbar :deep(.open-pos .p-button-label) { display: none; }
   .back-pos :deep(.p-button-label) { display: none; }
   .c-link { padding: 7px 8px; }
+}
+
+/* motion */
+.page-in { animation: page-in .32s cubic-bezier(.22, 1, .36, 1) both; }
+@keyframes page-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes tab-in { from { opacity: .3; transform: translateX(14px); } }
+@keyframes icon-pop { 0% { transform: scale(.7); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
+@keyframes fade-in { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) {
+  .page-in, .nav-section, .nav-none, .nav-item, .nav-item i, .nav-item.active, .nav-item.active i, .sidebar, .nav-label {
+    animation: none !important; transition: none !important;
+  }
 }
 </style>
