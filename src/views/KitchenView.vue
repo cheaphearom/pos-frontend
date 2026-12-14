@@ -11,6 +11,7 @@ import { useNotify } from '@/composables/useNotify';
 import { useApp } from '@/stores/app';
 import { humanize, qty } from '@/utils/format';
 import { optionsText } from '@/utils/modifiers';
+import { brownNo } from '@/utils/brown';
 
 const app = useApp();
 const router = useRouter();
@@ -142,6 +143,7 @@ onBeforeUnmount(() => {
               <span class="t-type">
                 <span class="chip">{{ typeLabel(o) }}</span>
                 <span v-if="o.channel === 'ONLINE'" class="chip online">Online</span>
+                <span v-if="o.channel === 'BROWN'" class="chip brown" data-test="kds-brown">BROWN App{{ brownNo(o) ? ` #${brownNo(o)}` : '' }}</span>
                 <span v-if="o.partner" class="chip rider">{{ o.partner.code }} #{{ o.partnerOrderNo }}</span>
               </span>
               <span class="t-time"><i class="pi pi-clock" /> {{ minutes(o) }}m</span>
@@ -196,6 +198,8 @@ onBeforeUnmount(() => {
 .t-type { flex: 1; display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { font-size: 12.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: var(--bg); color: var(--text-2); }
 .chip.online { background: color-mix(in srgb, var(--p-primary-color) 14%, transparent); color: var(--p-primary-color); }
+.chip.brown { background: color-mix(in srgb, #92400e 16%, transparent); color: #92400e; }
+:global(.app-dark) .chip.brown { color: #fbbf24; }
 .t-time { font-weight: 700; color: var(--good); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ticket.slow .t-time { color: var(--warn); }
 .ticket.late .t-time { color: #fff; background: var(--bad); border-radius: 999px; padding: 1px 8px; animation: blink 1.4s ease-in-out infinite; }

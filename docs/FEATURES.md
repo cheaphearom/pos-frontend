@@ -76,6 +76,8 @@ Orders that come in through a delivery app are rung up at the POS like a sale, a
 
 Prices: **partner price in the store's group → store group price → normal price**. They are set on the product screen
 (see *Prices* below). Partner orders work offline too: the partner list and prices are in the POS's saved catalogue.
+**BROWN App orders** arrive by themselves (no cashier): on the barista screen they carry a brown "BROWN App #order" chip, and in Sales the BROWN tag with the order number and "BROWN App" as cashier. Moving the ticket on the barista screen tells the BROWN App (preparing, ready, collected).
+
 Held carts keep the partner. The Held list has tabs: All, Dine-in, Takeaway, Delivery partner and App pickup (BROWN App online orders).
 
 No promotions, coupons or member points on partner orders (the partner sets the price): choosing **Delivery** removes
@@ -355,7 +357,7 @@ names fading in; search results fade in as you type. Everything stays still when
 | Printers | Network receipt and kitchen printers per store by IP: port, paper 58/80 mm, receipts / kitchen stations, cash drawer, copies, on/off. Each store card shows its LOK Print app (online / offline, Connect with a 6-digit code, Unlink); each printer shows Reachable / the error and last print, with Test print; the list button shows the store's print jobs with Print again | store managers (their stores), admins |
 | Store groups | Stores that share one price list (code, name, member stores) | super admin, admins with the pricing permission |
 | Delivery partners | Grab, foodpanda… (code, name, on/off, order, commission %), balance due per partner, payouts | super admin, admins with the pricing permission |
-| Integrations | API keys and webhooks with delivery log, test and retry | super admin |
+| Integrations | API keys and webhooks with delivery log, test and retry. A key with `brown:orders` lets the BROWN App send its paid orders (see the backend README, BROWN App orders); webhook `order.status` tells BROWN when an order is preparing, ready or collected | super admin |
 
 ### Users: generate and export
 

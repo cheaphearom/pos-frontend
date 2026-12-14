@@ -5,6 +5,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { forgetPartnerOrder } from '@/pos/partnerOrders';
 import { useRoute } from 'vue-router';
 import { api } from '@/api/client';
+import { brownNo } from '@/utils/brown';
 import { PAYMENT_METHODS } from '@/api/types';
 import DateRange from '@/components/DateRange.vue';
 import ManagerApproval from '@/components/ManagerApproval.vue';
@@ -142,10 +143,13 @@ onMounted(() => {
         <template #empty><span class="muted">No sales found</span></template>
         <Column header="Receipt"><template #body="{ data }"><span class="mono">{{ data.receiptNo }}</span><div v-if="data.offlineNo" class="small mono off-no" v-tooltip.right="'Made offline: number on the till\'s receipt'"><i class="pi pi-wifi" /> {{ data.offlineNo }}</div></template></Column>
         <Column header="Time"><template #body="{ data }">{{ dateTime(data.createdAt) }}</template></Column>
-        <Column header="Cashier"><template #body="{ data }">{{ data.cashier?.fullName ?? data.channel }}</template></Column>
+        <Column header="Cashier"><template #body="{ data }">{{ data.cashier?.fullName ?? (data.channel === 'BROWN' ? 'BROWN App' : data.channel) }}</template></Column>
         <Column header="Customer"><template #body="{ data }">
           <span v-if="data.partner" class="partner-tag" data-test="sale-partner"><i class="pi pi-car" /> {{ data.partner.code }} <span class="mono">#{{ data.partnerOrderNo }}</span></span>
-          <template v-else>{{ data.customer?.name ?? '—' }}</template>
+          <template v-else>
+            <span v-if="data.channel === 'BROWN'" class="partner-tag brown" data-test="sale-brown"><i class="pi pi-mobile" /> BROWN <span class="mono">#{{ brownNo(data) }}</span></span>
+            {{ data.customer?.name ?? (data.channel === 'BROWN' ? '' : '—') }}
+          </template>
         </template></Column>
         <Column header="Items" class="right"><template #body="{ data }">{{ data._count.items }}</template></Column>
         <Column header="Total" class="right"><template #body="{ data }"><b class="num">{{ m(data.total) }}</b></template></Column>
@@ -161,7 +165,7 @@ onMounted(() => {
           <div v-if="sale.queueNo" class="small mt"><b>Order {{ sale.queueNo }}</b> · {{ orderTypeLabel(sale.orderType, sale.tableNo) }} · {{ humanize(sale.kitchenStatus) }}</div>
           <div class="small mt">Receipt <span class="mono">{{ sale.receiptNo }}</span> · {{ dateTime(sale.createdAt) }}</div>
           <div v-if="sale.offlineNo" class="small off-no">Made offline · till receipt <span class="mono">{{ sale.offlineNo }}</span></div>
-          <div class="small">Cashier: {{ sale.cashier?.fullName ?? sale.channel }}</div>
+          <div class="small">Cashier: {{ sale.cashier?.fullName ?? (sale.channel === 'BROWN' ? 'BROWN App' : sale.channel) }}</div>
           <div class="small" v-if="sale.customer">Member: {{ sale.customer.name }} ({{ sale.customer.code }})</div>
           <div v-if="sale.partner" class="small partner-line" data-test="receipt-partner"><i class="pi pi-car" /> <b>{{ sale.partner.name }}</b> ({{ sale.partner.code }}) order <b class="mono">#{{ sale.partnerOrderNo }}</b></div>
           <Tag class="mt no-print" :value="humanize(sale.status)" :severity="statusSeverity[sale.status]" />
@@ -255,5 +259,7 @@ onMounted(() => {
 .r-totals td { padding: 3px 0; }
 .r-totals .big td { font-size: 17px; font-weight: 700; border-top: 1px solid var(--border); padding-top: 8px; }
 .partner-tag { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--p-primary-color); }
+.partner-tag.brown { color: #92400e; margin-right: 6px; }
+:global(.app-dark) .partner-tag.brown { color: #fbbf24; }
 .partner-line { margin-top: 2px; }
 </style>

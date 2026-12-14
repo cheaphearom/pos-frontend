@@ -141,7 +141,7 @@ const busiest = computed(() => {
 
 // ── Order type and sizes / options
 const ORDER_TYPES: Record<string, string> = { RETAIL: 'Shop sale', TAKEAWAY: 'Takeaway', DINE_IN: 'Dine-in', PICKUP: 'Pick-up', DELIVERY: 'Delivery' };
-const orderLabel = (x: any) => (x.channel === 'ONLINE' ? 'Online · ' : x.channel && x.channel !== 'POS' ? `${humanize(x.channel)} · ` : '') + (ORDER_TYPES[x.orderType] ?? humanize(x.orderType));
+const orderLabel = (x: any) => (x.channel === 'ONLINE' ? 'Online · ' : x.channel === 'BROWN' ? 'BROWN App · ' : x.channel && x.channel !== 'POS' ? `${humanize(x.channel)} · ` : '') + (ORDER_TYPES[x.orderType] ?? humanize(x.orderType));
 const sizeGroup = computed(() => (r.options?.data ?? []).find((g: any) => (g.type ? g.type === 'SIZE' : g.group.toLowerCase() === 'size')) ?? null);
 /** Size columns in the order they sell (from the Size group), then any other size names. */
 const sizeCols = computed(() => {

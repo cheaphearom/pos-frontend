@@ -21,7 +21,8 @@
     "test:printers": "node test/printers.e2e.cjs",
     "check:shared": "node scripts/check-shared.mjs",
     "deploy": "npm run build && wrangler deploy",
-    "test:e2e:print-app": "node test/print-app.e2e.cjs"
+    "test:e2e:print-app": "node test/print-app.e2e.cjs",
+    "test:e2e:brown-orders": "node test/brown-orders.e2e.cjs"
   },
   "dependencies": {
     "@primeuix/themes": "^1.2.1",
