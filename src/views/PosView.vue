@@ -2314,12 +2314,12 @@ async function logout() {
 .otype { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
 /* Takeaway / Dine-in: big, easy to hit and to read at a glance */
 .ot-btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 54px; padding: 8px 10px; border-radius: 12px; cursor: pointer;
-  border: 2px solid var(--border); background: var(--surface); color: var(--text-2); font: inherit; font-size: 17px; font-weight: 700; transition: background .12s, border-color .12s; }
-.ot-btn i { font-size: 18px; }
+  border: 2px solid var(--border); background: var(--surface); color: var(--text-2); font: inherit; font-size: 14px; font-weight: 700; transition: background .12s, border-color .12s; }
+.ot-btn i { font-size: 15px; }
 .ot-btn:hover { border-color: var(--p-primary-color); }
 .ot-btn.on { background: var(--p-primary-color); border-color: var(--p-primary-color); color: var(--p-primary-contrast-color, #fff); }
 .ot-btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--p-primary-color) 45%, transparent); outline-offset: 2px; }
-.ot-table { font-size: 14px; font-weight: 800; padding: 2px 9px; border-radius: 999px; background: rgba(255, 255, 255, .22); white-space: nowrap; }
+.ot-table { font-size: 12px; font-weight: 800; padding: 2px 9px; border-radius: 999px; background: rgba(255, 255, 255, .22); white-space: nowrap; }
 .ot-edit { font-size: 13px !important; opacity: .8; }
 .ot-pickup { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 54px; border-radius: 12px; font-weight: 700;
   background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); color: var(--p-primary-color); }
