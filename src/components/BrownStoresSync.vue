@@ -123,14 +123,14 @@ function back() {
         <div class="grid2">
           <div class="field"><label>dev_kid *</label><InputText v-model="f.devKid" required inputmode="numeric" autocomplete="off" data-test="bs-devkid" /></div>
           <div class="field"><label>username *</label><InputText v-model="f.username" required autocomplete="off" data-test="bs-username" /></div>
-          <div class="field"><label>data_enc *</label><InputText v-model="f.dataEnc" required autocomplete="off" class="mono small" data-test="bs-dataenc" /></div>
+          <div class="field"><label>data_encryption *</label><InputText v-model="f.dataEnc" required autocomplete="off" class="mono small" data-test="bs-dataenc" /></div>
           <div class="field"><label>action</label><InputText v-model="f.action" maxlength="20" autocomplete="off" /></div>
         </div>
-        <span class="hint">Nothing here is saved: type it each time.</span>
+        <span class="hint">Sent as { dev_kid, username, datas: { data_encryption, action } }. Nothing here is saved: type it each time.</span>
       </template>
       <div v-else class="field">
         <label>Store list response *</label>
-        <Textarea v-model="f.pasted" required rows="8" spellcheck="false" class="mono small" data-test="bs-paste" placeholder='Paste the whole Postman response: { "code": "100", "name": "Store List | C31", "result": { "items": [ ... ] } }' />
+        <Textarea v-model="f.pasted" required rows="8" spellcheck="false" class="mono small" data-test="bs-paste" placeholder='Paste the whole Postman response: { "code": "100", "name": "Success", "description": "C31", "result": [ ... ] }' />
         <span class="hint">Use this when the POS server cannot reach the BROWN API</span>
       </div>
       <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>

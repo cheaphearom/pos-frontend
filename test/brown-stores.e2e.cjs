@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Chea Phearom. All rights reserved.
 // Proprietary and confidential: see the LICENSE file.
 // Browser test: Stores page > Sync stores (BROWN store list).
-//  - the popup asks for API URL, dev_kid, username, data_enc and action; the POS server posts exactly those to BROWN
+//  - the popup asks for API URL, dev_kid, username, data_encryption and action; the POS server posts
+//    { dev_kid, username, datas: { data_encryption, action } } to BROWN's Client_API address
 //  - Preview lists each outlet as New / Changed / Same / Problem and saves nothing
 //  - Sync creates the ticked outlets (bc_outlet_no = code, idoutlet = BROWN id, Zone N, status 3 = open)
 //  - "Paste a response" works without the BROWN API; a renamed outlet then shows as Changed and is updated
@@ -15,7 +16,7 @@ const ip = Object.values(os.networkInterfaces()).flat().find((a) => a && a.famil
 const run = Date.now().toString(36).toUpperCase().slice(-5);
 const A = { id: '91' + Date.now(), code: 'E' + run + 'A' }, B = { id: '81' + Date.now(), code: 'E' + run + 'B' };
 const outlet = (o, extra = {}) => ({ idoutlet: o.id, zone_id: '24', name: `BROWN E2E ${o.code}`, phone: '081 777 315', address: '#25 st. 57,   Sangkat BKK1,   _,   Cambodia', status: '3', bc_outlet_no: o.code, ...extra });
-const answer = (items) => ({ code: '100', name: 'Store List | C31', result: { items }, Message_EN: 'Success', Message_KM: 'ជោគជ័យ' });
+const answer = (items) => ({ code: '100', name: 'Success', greeting: 'sousdey_bong', description: 'C31', result: items });
 let received = null;
 const fake = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
@@ -40,13 +41,13 @@ const fake = http.createServer((req, res) => {
   await p.locator('[data-test="sync-stores"]').click(); await p.waitForTimeout(500);
   const dlg = p.locator('.p-dialog');
   ok(await dlg.getByText('Sync stores from BROWN').isVisible(), 'the Sync stores popup opens');
-  await dlg.locator('input[type=url]').fill(`http://${ip}:3999/API_V17/brownpos_stores_sync/`);
+  await dlg.locator('input[type=url]').fill(`http://${ip}:3999/Client_API/V7/brownpos_stores_sync/`);
   await p.locator('[data-test="bs-devkid"]').fill('520220510160112129');
-  await p.locator('[data-test="bs-username"]').fill('rahim');
-  await p.locator('[data-test="bs-dataenc"]').fill('M=');
+  await p.locator('[data-test="bs-username"]').fill('Rahim');
+  await p.locator('[data-test="bs-dataenc"]').fill('TEST-ENC==');
   await p.locator('[data-test="bs-preview"]').click(); await p.waitForTimeout(1500);
-  ok(received && received.path === '/API_V17/brownpos_stores_sync/' && received.body.dev_kid === '520220510160112129' && received.body.username === 'rahim' && received.body.data_enc === 'M=' && received.body.action === 'C',
-    `the POS posts dev_kid, username, data_enc, action C to BROWN (${JSON.stringify(received?.body)})`);
+  ok(received && received.path === '/Client_API/V7/brownpos_stores_sync/' && JSON.stringify(received.body) === JSON.stringify({ dev_kid: '520220510160112129', username: 'Rahim', datas: { data_encryption: 'TEST-ENC==', action: 'C' } }),
+    `the POS posts { dev_kid, username, datas: { data_encryption, action: C } } to BROWN (${JSON.stringify(received?.body)})`);
   ok(await p.locator('[data-test="bs-table"]').isVisible(), 'the preview table shows');
   ok((await api('GET', '/stores?includeInactive=true')).length === before, 'preview saved nothing');
   const rowA = p.locator(`[data-test="bs-row-${A.code}"]`);
