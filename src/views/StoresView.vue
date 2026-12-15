@@ -7,6 +7,7 @@ import type { Category, Store } from '@/api/types';
 import { useNotify } from '@/composables/useNotify';
 import { useApp } from '@/stores/app';
 import { nameColor } from '@/utils/colors';
+import BrownStoresSync from '@/components/BrownStoresSync.vue';
 
 const notify = useNotify();
 const app = useApp();
@@ -15,6 +16,8 @@ const categories = ref<Category[]>([]);
 type Station = { id: string; name: string; categoryIds: string[] };
 const newStationId = () => 'st-' + Math.random().toString(36).slice(2, 10);
 const loading = ref(false);
+/** Sync stores: the BROWN store list */
+const storesDlg = ref(false);
 const dialog = ref(false);
 const saving = ref(false);
 const empty = () => ({ id: '', code: '', name: '', externalId: '', address: '', phone: '', currency: 'USD', taxPercent: 10, isActive: true, khqrAccountId: '', khqrMerchantName: '', khqrCity: '', khqrMerchantId: '', khqrBank: '', hasKitchen: false, onlineOrdering: false, printAuto: false, printCustomer: true, printCashierCopy: false, printKitchen: false, kitchenStations: [] as Station[], cashierMaxDiscountPercent: 10, refundNeedsApproval: true, voidNeedsApproval: true, khrOn: true, khrRate: 4100 as number | null, cashOutNeedsApproval: true, copyProductsFrom: null as string | null });
@@ -197,7 +200,8 @@ onMounted(() => {
     <div class="page-head">
       <div><h1>Stores</h1><div class="sub"><b>{{ counts.active }}</b> active stores<template v-if="counts.inactive"> · {{ counts.inactive }} inactive</template> · <b>{{ counts.active - counts.unlinked }}</b> linked to BROWN</div></div>
       <div class="actions">
-        <Button :label="allJob?.running ? `Syncing ${allJob.done} of ${allJob.total}…` : 'Sync all stores'" icon="pi pi-sync" outlined :loading="allJob?.running" @click="openSyncAll" />
+        <Button label="Sync stores" icon="pi pi-building" outlined data-test="sync-stores" @click="storesDlg = true" />
+        <Button :label="allJob?.running ? `Syncing ${allJob.done} of ${allJob.total}…` : 'Sync all menus'" icon="pi pi-sync" outlined :loading="allJob?.running" @click="openSyncAll" />
         <Button label="New store" icon="pi pi-plus" @click="open()" />
       </div>
     </div>
@@ -309,6 +313,8 @@ onMounted(() => {
       </form>
     </Dialog>
 
+    <BrownStoresSync v-model:visible="storesDlg" @synced="load" />
+
     <Dialog v-model:visible="syncDlg" :header="syncAll ? 'Sync BROWN menu · all stores' : `Sync BROWN menu · ${syncStore?.code ?? ''}`" modal :style="{ width: '560px' }" :breakpoints="{ '720px': '95vw' }">
       <form class="form" @submit.prevent="runSync">
         <div v-if="syncAll" class="small muted">Every active store with a BROWN store id ({{ rows.filter((r) => r.isActive && r.externalId).length }} stores), one after the other. Items with the same SKU are updated, new items are created, and each store gets its own prices, sizes and options. A store that fails does not stop the others.</div>
@@ -361,7 +367,7 @@ onMounted(() => {
         </div>
         <div class="row" style="justify-content: flex-end">
           <Button label="Close" text @click="syncDlg = false" />
-          <Button type="submit" :label="syncAll ? 'Sync all stores' : 'Sync'" icon="pi pi-sync" :loading="syncing || !!(syncAll && allJob?.running)" />
+          <Button type="submit" :label="syncAll ? 'Sync all menus' : 'Sync'" icon="pi pi-sync" :loading="syncing || !!(syncAll && allJob?.running)" />
         </div>
       </form>
     </Dialog>

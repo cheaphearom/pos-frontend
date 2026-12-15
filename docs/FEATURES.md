@@ -372,7 +372,7 @@ names fading in; search results fade in as you type. Everything stays still when
 | Inventory | Stock levels, low-stock filter, receive goods, adjust stock, reorder level, stock history (the store's price is shown, set by its store group) | managers |
 | Transfers | Send stock to another store, receive or cancel | managers |
 | Users | Staff accounts, roles and store assignment; zones for store managers; generate users per store; Excel export | managers (cashiers only) / super admin |
-| Stores | Branches, tax rate, currency | super admin |
+| Stores | Branches, tax rate, currency. **Sync stores** reads BROWN's store list (dev_kid, username, data_enc, action), previews each outlet as New / Changed / Same / Problem, and creates or updates the ticked ones: idoutlet = BROWN id, bc_outlet_no = code, zone_id N = Zone N, status 3 = open. **Sync all menus** syncs every linked store's menu | super admin |
 | Zones | Stores grouped by area (zone name, member stores, the zone's managers) | super admin, admins with the stores permission |
 | Printers | Network receipt and kitchen printers per store by IP: port, paper 58/80 mm, receipts / kitchen stations, cash drawer, copies, on/off. Each store card shows its LOK Print app (online / offline, Connect with a 6-digit code, Unlink); each printer shows Reachable / the error and last print, with Test print; the list button shows the store's print jobs with Print again | store managers (their stores), admins |
 | Store groups | Stores that share one price list (code, name, member stores) | super admin, admins with the pricing permission |
