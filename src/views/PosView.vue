@@ -60,7 +60,7 @@ interface Cart {
   startedAt: string;
   lines: Line[];
   /** typeId / typeCode: the member type (STAFF, ISI…) when it is switched on; member-type promotions follow it */
-  customer: { id: string; name: string; code: string; phone: string | null; points: number; typeId?: string | null; typeCode?: string | null } | null;
+  customer: { id: string; name: string; code: string; phone: string | null; points: number; typeId?: string | null; typeCode?: string | null; walletBalance?: number } | null;
   wallet?: WalletCardInfo | null;
   coupon?: (CouponRule & { code: string }) | null;
   voucher?: { code: string; balance: string } | null;
@@ -540,7 +540,9 @@ async function scanCode(code: string) {
     if (r.kind === 'wallet') return useWalletCard(r.card);
     if (r.kind === 'member') {
       setCustomer(r.customer);
-      return notify.success(`Member ${r.customer.name}`, `${r.customer.points} points`);
+      const c = r.customer;
+      const parts = [`${c.points} points`, ...(c.walletBalance != null ? [`wallet ${m(c.walletBalance)}`] : []), ...(c.type?.isActive ? [c.type.code] : [])];
+      return notify.success(`${r.via === 'brown' ? 'BROWN member' : 'Member'} ${c.name}`, parts.join(' · '));
     }
     if (r.kind === 'voucher') return useVoucher(r.voucher);
     if (r.kind === 'coupon') {
@@ -672,7 +674,7 @@ async function createCustomer() {
 const memberType = (c: any) => (c?.type?.isActive ? { typeId: c.type.id as string, typeCode: c.type.code as string } : { typeId: null, typeCode: null });
 function setCustomer(c: any) {
   if (partnerNoLoyalty()) return;
-  cart.customer = { id: c.id, name: c.name, code: c.code, phone: c.phone, points: c.points, ...memberType(c) };
+  cart.customer = { id: c.id, name: c.name, code: c.code, phone: c.phone, points: c.points, ...(c.walletBalance != null && { walletBalance: Number(c.walletBalance) }), ...memberType(c) };
   cart.redeemPoints = 0;
   custDlg.value = false;
   custCode.value = '';
@@ -1662,7 +1664,7 @@ async function logout() {
             <i class="pi pi-user" />
             <div style="flex: 1; min-width: 0">
               <b>{{ cart.customer.name }}</b> <Tag v-if="cart.customer.typeCode" :value="cart.customer.typeCode" severity="info" class="cust-type" data-test="pos-member-type" />
-              <div class="small muted">{{ cart.customer.code }} · {{ cart.customer.points }} points</div>
+              <div class="small muted">{{ cart.customer.code }} · {{ cart.customer.points }} points<span v-if="cart.customer.walletBalance != null" data-test="pos-member-wallet"> · wallet {{ m(cart.customer.walletBalance) }}</span></div>
               <div v-if="cart.wallet" class="small wallet-line"><i class="pi pi-wallet" /> {{ cardShort(cart.wallet.cardNumber) }} · {{ m(cart.wallet.balance) }}</div>
             </div>
             <Button icon="pi pi-times" text rounded size="small" aria-label="Remove customer" @click="cart.customer = null; cart.wallet = null; cart.redeemPoints = 0; cart.lines.forEach((l) => (l.payWithPoints = false))" />

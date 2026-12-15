@@ -128,7 +128,7 @@ async function adjust() {
         :loading="list.loading.value" size="small" @page="list.onPage" @row-click="open($event.data)" :row-class="() => 'clickable'">
         <template #empty><span class="muted">No customers</span></template>
         <Column header="Card"><template #body="{ data }"><span class="mono">{{ data.code }}</span></template></Column>
-        <Column header="Name"><template #body="{ data }">{{ data.name }} <Tag v-if="!data.isActive" value="inactive" severity="secondary" /> <Tag v-if="data.appJoinedAt" value="app" severity="info" v-tooltip="'Uses the member app'" /></template></Column>
+        <Column header="Name"><template #body="{ data }">{{ data.name }} <Tag v-if="!data.isActive" value="inactive" severity="secondary" /> <Tag v-if="data.appJoinedAt" value="app" severity="info" v-tooltip="'Uses the member app'" /> <Tag v-if="data.brownMemberId" value="BROWN" severity="warn" v-tooltip="`BROWN App member ${data.brownMemberId}`" data-test="cust-brown" /></template></Column>
         <Column field="phone" header="Phone" />
         <Column header="Type"><template #body="{ data }"><Tag v-if="data.type" :value="data.type.code" :severity="data.type.isActive ? 'info' : 'secondary'" v-tooltip="data.type.name" data-test="cust-type-cell" /><span v-else class="muted">—</span></template></Column>
         <Column header="Points" class="right"><template #body="{ data }"><b class="num">{{ num(data.points) }}</b></template></Column>
