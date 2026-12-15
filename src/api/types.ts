@@ -33,7 +33,7 @@ export interface Store extends StoreRef {
   khqrAccountId?: string | null;
 }
 
-export interface Category { id: string; name: string; parentId: string | null; _count?: { products: number } }
+export interface Category { id: string; name: string; nameKm?: string | null; parentId: string | null; imageUrl?: string | null; activeImageUrl?: string | null; _count?: { products: number } }
 
 export interface Product {
   id: string;

@@ -40,6 +40,7 @@ const changeText = (sale: any) => (Number(sale.changeKhr) ? [Number(sale.changeU
       <div v-if="i.modifiers?.length" class="sub">{{ optionsText(i.modifiers, true) }}</div>
       <div v-if="i.note" class="sub">“{{ i.note }}”</div>
       <div v-if="i.promotion?.name" class="sub">★ {{ i.promotion.name }}</div>
+      <div v-if="i.pointsRedeemed" class="sub" data-test="receipt-points-item">Paid with {{ i.pointsRedeemed }} points</div>
     </div>
     <div class="sep" />
     <div class="row2"><span>Subtotal</span><span>{{ m(sale.subtotal) }}</span></div>
