@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { api } from '@/api/client';
+import { resizeImage } from '@/utils/image';
 import type { Category, Product } from '@/api/types';
 import { useNotify } from '@/composables/useNotify';
 import { usePagedList } from '@/composables/usePagedList';
@@ -159,7 +160,27 @@ function closeSaleType() {
 }
 
 // ── The product popup's sections (each opens in a popup on top)
-const sec = ref<null | 'prices' | 'saletype' | 'options' | 'photo'>(null);
+const sec = ref<null | 'prices' | 'saletype' | 'options' | 'photo' | 'points'>(null);
+
+// ── Loyalty points per size: earned when a member buys one, and the points that pay for one (BROWN get_point / spend_point)
+const ptsMap = reactive<Record<string, { earn: number | null; redeem: number | null }>>({});
+const ptsWas = ref('');
+const ptsSig = () => JSON.stringify(Object.entries(ptsMap).filter(([, v]) => v.earn || v.redeem).map(([k, v]) => [k, v.earn || 0, v.redeem || 0]).sort());
+function initPoints(rows: { size: string; earn: number; redeem: number }[] = []) {
+  for (const k of Object.keys(ptsMap)) delete ptsMap[k];
+  for (const r of rows) ptsMap[r.size] = { earn: r.earn, redeem: r.redeem };
+  ptsWas.value = ptsSig();
+}
+/** Rows shown: each size (or "every size" for an item with one), plus any saved row for another size */
+const pointKeys = () => [...new Set([...(sized.value ? sizes.value.map((o) => o.name) : ['']), ...Object.keys(ptsMap)])];
+const pointRows = computed(() => pointKeys().filter((k) => ptsMap[k]));
+// every size gets an (empty) row to type into
+watch([sized, sizes, () => sec.value === 'points'], () => { for (const k of pointKeys()) if (!ptsMap[k]) ptsMap[k] = { earn: null, redeem: null }; }, { immediate: true });
+const pointsChanged = computed(() => ptsSig() !== ptsWas.value);
+const pointsSummary = computed(() => {
+  const set = Object.entries(ptsMap).filter(([, v]) => v.earn || v.redeem);
+  return set.length ? set.map(([k, v]) => `${k || 'Every size'}: earn ${v.earn || 0} · pay ${v.redeem || 0}`).join('  ·  ') : 'None: earns by the amount paid';
+});
 const pricesChanged = computed(() => groupRows.value.some((g) => (sized.value ? groupSizesChanged(g) : groupChanged(g))) || Object.values(partnerCells).some((c) => cellSig(c) !== c.was));
 const priceSummary = computed(() => {
   if (loadingStores.value) return 'Loading…';
@@ -319,26 +340,6 @@ function resetPhoto(original = '') {
   if (photo.preview.startsWith('blob:')) URL.revokeObjectURL(photo.preview);
   Object.assign(photo, { file: null, preview: '', remove: false, link: false, busy: false, original });
 }
-/** Longest side 800 px, WebP (JPEG where WebP is not available): a few dozen KB instead of a phone's 3-5 MB. */
-async function resizeImage(file: Blob, max = 800): Promise<Blob> {
-  const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(bmp.width * scale));
-  c.height = Math.max(1, Math.round(bmp.height * scale));
-  const ctx = c.getContext('2d')!;
-  ctx.drawImage(bmp, 0, 0, c.width, c.height);
-  bmp.close?.();
-  const toBlob = (type: string, q: number) => new Promise<Blob | null>((r) => c.toBlob(r, type, q));
-  const webp = await toBlob('image/webp', 0.85);
-  if (webp && webp.type === 'image/webp') return webp;
-  ctx.globalCompositeOperation = 'destination-over'; // JPEG has no transparency: white behind
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, c.width, c.height);
-  const jpg = await toBlob('image/jpeg', 0.85);
-  if (!jpg) throw new Error('resize failed');
-  return jpg;
-}
 async function choosePhoto(e: Event) {
   const input = e.target as HTMLInputElement;
   const f = input.files?.[0];
@@ -406,6 +407,7 @@ function openNew(ingredient = false) {
     initPartners({ partners: ps, rows: [], groupPartners: Object.fromEntries(r.groups.map((g: any) => [g.id, g.partnerIds ?? []])) });
   }).catch(() => {});
   resetPhoto();
+  initPoints();
   dupFrom.value = '';
   sec.value = null;
   dialog.value = true;
@@ -417,6 +419,7 @@ async function edit(p: Product) {
   partnerCols.value = [];
   loadingStores.value = true;
   resetPhoto((p as any).imageUrl ?? '');
+  initPoints();
   dupFrom.value = '';
   const loaded = Promise.all([
     api.get<any>(`/products/${p.id}`),
@@ -424,7 +427,7 @@ async function edit(p: Product) {
     canPrice.value ? api.get<any>(`/store-groups/products/${p.id}`).catch(() => null) : Promise.resolve(null),
     canPrice.value ? api.get<any>(`/delivery-partners/products/${p.id}`).catch(() => null) : Promise.resolve(null),
   ])
-    .then(([d, sp, gp, pp]) => { initStores(d.inventory ?? [], false); initGroups(gp, sp); initPartners(pp); })
+    .then(([d, sp, gp, pp]) => { initStores(d.inventory ?? [], false); initGroups(gp, sp); initPartners(pp); initPoints(d.points ?? []); })
     .catch((e) => notify.error(e))
     .finally(() => (loadingStores.value = false));
   Object.assign(form, {
@@ -476,6 +479,10 @@ async function save() {
           ...((c.was ? soldSig(c) : !c.sold) && { sold: c.sold }),
         }));
       if (prow.length) await api.put(`/delivery-partners/products/${pid}`, { rows: prow });
+    }
+    // loyalty points (a copy saves the points it was made from)
+    if (pointsChanged.value || (!id && ptsSig() !== '[]')) {
+      await api.put(`/products/${pid}/points`, { points: Object.entries(ptsMap).map(([size, v]) => ({ size, earn: v.earn || 0, redeem: v.redeem || 0 })) });
     }
     // the photo: upload the new one, or remove the uploaded one
     if (photo.file) await api.upload(`/products/${pid}/image`, photo.file);
@@ -748,6 +755,12 @@ onMounted(async () => {
             <span class="sec-txt"><b>Drink options</b><span class="small muted">{{ optionSummary }}</span></span>
             <span class="sec-go">Edit <i class="pi pi-angle-right" /></span>
           </button>
+          <button type="button" class="sec" data-test="sec-points" aria-label="Loyalty points" @click="sec = 'points'">
+            <i class="pi pi-star sec-ico" />
+            <span class="sec-txt"><b>Loyalty points</b><span class="small muted">{{ pointsSummary }}</span></span>
+            <Tag v-if="pointsChanged" value="changed" severity="warn" />
+            <span class="sec-go">Edit <i class="pi pi-angle-right" /></span>
+          </button>
           <button type="button" class="sec" data-test="sec-photo" aria-label="Photo" @click="sec = 'photo'">
             <span class="sec-thumb">
               <img v-if="photoShown && !badImg.has(photoShown)" :src="photoShown" alt="" />
@@ -780,6 +793,20 @@ onMounted(async () => {
     </Dialog>
 
     <!-- Product sections, each in a popup on top of the product popup. Changes are kept in the product and saved with its Save. -->
+    <Dialog :visible="sec === 'points'" :header="`Loyalty points: ${form.name || 'new product'}`" modal :style="{ width: '520px' }" :breakpoints="{ '560px': '98vw' }" data-test="dlg-points" @update:visible="(v) => !v && (sec = null)">
+      <p class="small muted" style="margin-top: 0">A member <b>earns</b> these points for each one bought, instead of points for the amount paid. <b>Pay with</b> is the points that pay for one at the till (0 = cannot be paid with points). The BROWN menu sync fills them in.</p>
+      <table class="pts-t">
+        <thead><tr><th>Size</th><th class="r">Earn</th><th class="r">Pay with</th></tr></thead>
+        <tbody>
+          <tr v-for="k in pointRows" :key="k" data-test="points-row">
+            <td><b>{{ k || 'Every size' }}</b></td>
+            <td class="r"><InputNumber v-model="ptsMap[k].earn" :min="0" :max="999999" placeholder="0" input-class="pts-in" :aria-label="`Points earned for ${k || 'every size'}`" /></td>
+            <td class="r"><InputNumber v-model="ptsMap[k].redeem" :min="0" :max="999999" placeholder="0" input-class="pts-in" :aria-label="`Points to pay for ${k || 'every size'}`" /></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="row" style="justify-content: flex-end; margin-top: 12px"><Button label="Done" icon="pi pi-check" @click="sec = null" /></div>
+    </Dialog>
     <Dialog :visible="sec === 'prices'" :header="`Prices: ${form.name || 'new product'}`" modal :style="{ width: '880px' }" :breakpoints="{ '940px': '98vw' }" data-test="dlg-prices" @update:visible="(v) => !v && (sec = null)">
                   <div class="field" data-test="group-prices">
             <span class="hint">({{ sized ? 'full price of each size; empty = not offered' : 'empty = the selling price above' }})</span>
@@ -863,6 +890,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.pts-t { width: 100%; border-collapse: collapse; }
+.pts-t th, .pts-t td { padding: 6px 4px; border-bottom: 1px solid var(--border); text-align: left; }
+.pts-t .r { text-align: right; }
+:deep(.pts-in) { width: 110px; text-align: right; }
 .secs { display: grid; gap: 8px; }
 .sec { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .sec:hover:not(:disabled) { border-color: var(--p-primary-color); background: color-mix(in srgb, var(--p-primary-color) 5%, var(--surface)); }

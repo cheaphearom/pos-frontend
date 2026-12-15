@@ -13,6 +13,12 @@ Open **http://localhost:5173/pos** (cashiers go there automatically after login;
   Tap a product tile, or filter by category.
 - **Cart:** + / − buttons, tap the quantity for weights (e.g. 1.25 kg), line discount, whole-sale discount (amount or %).
 - **Members:** F4, then phone or card number. Register new members on the spot. Use points as payment.
+- **Pay with points per item:** with a member on the cart, a line whose product has points shows **Pay with N points**
+  (N = the item's points × quantity, per size). Tap it: the line is paid with points and comes off the total
+  (tap again to undo). Items with their own points earn those; the others earn by the amount paid. Points need a
+  connection. The receipt says "Paid with N points" under the item.
+- **Category tabs** show the category's icon (from the BROWN menu, or set on the Categories page), and its selected
+  icon while the tab is chosen.
 - **Payment:** cash with quick banknote buttons and change, KHQR, card, bank transfer, e-wallet, or split across several.
   Delivery partner orders are **paid by the partner** (see below).
 - **Receipt:** printed at 80 mm width for thermal printers (choose the printer in the print dialog,
@@ -368,7 +374,7 @@ names fading in; search results fade in as you type. Everything stays still when
 | Customers | Members, points balance, purchase and points history, adjust points; member type, Type column and filter, Import member types (Excel or CSV) | everyone (adjust, type, import: managers) |
 | Member types | STAFF, GSTAFF, ISI, GISI and your own types: add, rename, switch off, delete when unused; members per type | super admin, admins with marketing |
 | Products | Catalogue with the price in the selected store, margin and stock; prices by store group and delivery partner; bulk and scheduled price changes | everyone (edit: super admin; prices: also admins with the pricing permission) |
-| Categories | Category tree | super admin |
+| Categories | Category tree, tab icons (icon + selected icon) | super admin |
 | Inventory | Stock levels, low-stock filter, receive goods, adjust stock, reorder level, stock history (the store's price is shown, set by its store group) | managers |
 | Transfers | Send stock to another store, receive or cancel | managers |
 | Users | Staff accounts, roles and store assignment; zones for store managers; generate users per store; Excel export | managers (cashiers only) / super admin |

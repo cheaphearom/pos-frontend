@@ -54,7 +54,7 @@ const m = (v: number | string) => money(v, cur.value);
 const catalog = useCatalog(app.currentStoreId!);
 
 // ───────────── Cart (kept in localStorage so a reload does not lose it) ─────────────
-interface Line { productId: string; categoryId?: string | null; name: string; nameKm?: string | null; sku: string; unit: string; price: string; taxable: boolean; trackStock: boolean; quantity: number; discount: number; modifiers?: ChosenOption[]; note?: string }
+interface Line { productId: string; categoryId?: string | null; name: string; nameKm?: string | null; sku: string; unit: string; price: string; taxable: boolean; trackStock: boolean; quantity: number; discount: number; modifiers?: ChosenOption[]; note?: string; /** the member pays for this line with points */ payWithPoints?: boolean }
 interface Cart {
   clientRef: string;
   startedAt: string;
@@ -258,6 +258,7 @@ async function confirmPartner() {
   // the partner sets the price: no promotions, coupons or member points on its orders
   if (cart.customer || cart.coupon || cart.redeemPoints) {
     cart.customer = null; cart.wallet = null; cart.coupon = null; cart.redeemPoints = 0;
+    cart.lines.forEach((l) => (l.payWithPoints = false));
     notify.success(`${p.code} order`, 'Member, coupon and points removed: no promotions or points on delivery orders');
   }
   if (changed) repriceCart();
@@ -381,11 +382,39 @@ function onApproved(a: { approvalId: string; manager: string; percent?: number }
   openPay();
 }
 const loyalty = ref<{ earnRate: number; pointValue: number }>(readJson('pos.loyalty', { earnRate: 1, pointValue: 0.01 }));
-const pointsDiscount = computed(() => (cart.customer && cart.redeemPoints ? pointsValue(cart.redeemPoints, loyalty.value.pointValue) : 0));
+/** A line's loyalty points: its size's row, else the product's "every size" row (BROWN get_point / spend_point) */
+function linePoints(l: Line): { earn: number; redeem: number } | null {
+  const rows: { size: string; earn: number; redeem: number }[] = (catalog.items.value.find((x) => x.id === l.productId) as any)?.points ?? [];
+  const size = l.modifiers?.find((o) => o.type === 'SIZE')?.option ?? '';
+  return rows.find((r) => r.size === size) ?? rows.find((r) => r.size === '') ?? null;
+}
+/** Points the lines paid with points cost, and their value taken off the bill */
+const itemPoints = computed(() => {
+  let points = 0; let value = 0;
+  cart.lines.forEach((l, i) => {
+    if (!l.payWithPoints) return;
+    points += (linePoints(l)?.redeem ?? 0) * l.quantity;
+    value += Number(totals.value?.lines[i]?.total ?? 0);
+  });
+  return { points, value: r2(value) };
+});
+/** Can this line be paid with points? (a member, online, not a partner order, whole items, the product has redeem points) */
+const canPayWithPoints = (l: Line) => !!cart.customer && online.value && !cart.partner && Number.isInteger(l.quantity) && !!linePoints(l)?.redeem;
+/** Points left on the member after the lines already paid with points */
+const pointsLeft = computed(() => (cart.customer ? cart.customer.points - itemPoints.value.points : 0));
+function togglePayWithPoints(l: Line) {
+  if (!l.payWithPoints && (linePoints(l)?.redeem ?? 0) * l.quantity > pointsLeft.value) {
+    notify.warn('Not enough points', `${cart.customer?.name} has ${pointsLeft.value} points left`);
+    return;
+  }
+  l.payWithPoints = !l.payWithPoints;
+  cart.redeemPoints = Math.min(cart.redeemPoints, maxRedeem.value);
+}
+const pointsDiscount = computed(() => r2((cart.customer && cart.redeemPoints ? pointsValue(cart.redeemPoints, loyalty.value.pointValue) : 0) + (cart.customer ? itemPoints.value.value : 0)));
 const amountDue = computed(() => Math.round(((totals.value?.total ?? 0) - pointsDiscount.value) * 100) / 100);
 const maxRedeem = computed(() => {
   if (!cart.customer || !totals.value) return 0;
-  return Math.min(cart.customer.points, Math.floor(totals.value.total / loyalty.value.pointValue));
+  return Math.max(0, Math.min(pointsLeft.value, Math.floor((totals.value.total - itemPoints.value.value) / loyalty.value.pointValue)));
 });
 const itemCount = computed(() => cart.lines.reduce((s, l) => s + (l.unit === 'pcs' ? l.quantity : 1), 0));
 
@@ -394,7 +423,14 @@ const search = ref('');
 const category = ref<string | null>(null);
 /** Pictures that did not load (offline, broken link): those tiles show initials instead. */
 const badImg = reactive(new Set<string>());
-const categories = ref<{ id: string; name: string; nameKm?: string | null; parentId?: string | null }[]>(readJson('pos.categories', []));
+const categories = ref<{ id: string; name: string; nameKm?: string | null; parentId?: string | null; imageUrl?: string | null; activeImageUrl?: string | null }[]>(readJson('pos.categories', []));
+/** Tab icons that did not load (offline, broken link): those tabs show the name only */
+const badIcons = reactive(new Set<string>());
+/** The tab's icon: the selected icon while it is chosen, else the normal one */
+const tabIcon = (c: { imageUrl?: string | null; activeImageUrl?: string | null }, on: boolean) => {
+  const url = (on && c.activeImageUrl) || c.imageUrl || null;
+  return url && !badIcons.has(url) ? url : null;
+};
 /** A category under the chosen group (BROWN: group Beverages > category Hot Coffee) */
 const subCategory = ref<string | null>(null);
 const usedCats = computed(() => new Set(catalog.items.value.map((p) => p.categoryId).filter(Boolean)));
@@ -838,7 +874,8 @@ function cartSummary(c: Cart) {
     const ld = c.lines.map((l, i) => { const gross = r2(Number(l.price) * l.quantity); const promo = pr[i]?.discount ?? 0; return r2(promo + Math.min(l.discount || 0, r2(gross - promo))); });
     const couponOff = c.coupon ? couponForLines(c.coupon, c.lines.map((l, i) => ({ productId: l.productId, categoryId: l.categoryId ?? null, net: r2(r2(Number(l.price) * l.quantity) - ld[i]) }))).discount : 0;
     const t = priceCart(c.lines.map((l, i) => ({ price: l.price, quantity: l.quantity, discount: ld[i], taxable: l.taxable })), taxRate.value, { amount: r2((c.discount || 0) + couponOff) || undefined, percent: c.discountPercent || undefined });
-    const points = c.customer && c.redeemPoints ? pointsValue(c.redeemPoints, loyalty.value.pointValue) : 0;
+    const itemValue = c.customer ? c.lines.reduce((v, l, i) => v + (l.payWithPoints ? Number(t.lines[i]?.total ?? 0) : 0), 0) : 0;
+    const points = r2((c.customer && c.redeemPoints ? pointsValue(c.redeemPoints, loyalty.value.pointValue) : 0) + itemValue);
     return { subtotal: Number(t.subtotal), discount: Number(t.discountTotal), tax: Number(t.taxTotal), total: r2(Number(t.total) - points), points, lineDiscount: ld, promo: pr };
   } catch { return null; }
 }
@@ -983,6 +1020,7 @@ async function complete(payments: PayLine[], changeIn: ChangeMode = 'MIXED') {
     items: cart.lines.map((l) => ({
       productId: l.productId, quantity: l.quantity, discount: l.discount || undefined,
       modifiers: l.modifiers?.length ? l.modifiers.map((o) => o.id) : undefined, note: l.note || undefined,
+      payWithPoints: (cart.customer && l.payWithPoints) || undefined,
     })),
     ...(store.value?.hasKitchen && { orderType: cart.orderType ?? 'TAKEAWAY', tableNo: (cart.orderType === 'DINE_IN' || cart.orderType === 'TAKEAWAY') && cart.tableNo ? cart.tableNo : undefined }),
     onlineOrderId: cart.onlineOrderId || undefined,
@@ -1034,7 +1072,7 @@ async function complete(payments: PayLine[], changeIn: ChangeMode = 'MIXED') {
 
 /** Queue the sale and build a local receipt from the on-device calculation. */
 async function saveOffline(body: any, payments: { method: string; amount: number }[]) {
-  if (body.redeemPoints) throw new Error('Points cannot be used while offline. Remove the points and try again.');
+  if (body.redeemPoints || body.items.some((i: any) => i.payWithPoints)) throw new Error('Points cannot be used while offline. Remove the points and try again.');
   if (body.couponCode) throw new Error('Coupons cannot be used while offline. Remove the coupon and try again.');
   if (body.onlineOrderId) throw new Error('Online orders need a connection.');
   if (body.partnerId && body.partnerOrderNo) {
@@ -1560,11 +1598,11 @@ async function logout() {
         </div>
         <div class="cats">
           <button class="chip" :class="{ on: !category }" @click="pickCategory(null)">All</button>
-          <button v-for="c in topCats" :key="c.id" class="chip" :class="{ on: category === c.id }" @click="pickCategory(c.id)">{{ localName(c) }}</button>
+          <button v-for="c in topCats" :key="c.id" class="chip" :class="{ on: category === c.id }" @click="pickCategory(c.id)"><img v-if="tabIcon(c, category === c.id)" class="chip-ic" :src="tabIcon(c, category === c.id)!" alt="" @error="badIcons.add(tabIcon(c, category === c.id)!)" />{{ localName(c) }}</button>
         </div>
         <div v-if="subCats.length" class="cats sub">
           <button class="chip" :class="{ on: !subCategory }" @click="subCategory = null">All {{ localName(categories.find((c) => c.id === category)!) }}</button>
-          <button v-for="c in subCats" :key="c.id" class="chip" :class="{ on: subCategory === c.id }" @click="subCategory = subCategory === c.id ? null : c.id">{{ localName(c) }}</button>
+          <button v-for="c in subCats" :key="c.id" class="chip" :class="{ on: subCategory === c.id }" @click="subCategory = subCategory === c.id ? null : c.id"><img v-if="tabIcon(c, subCategory === c.id)" class="chip-ic" :src="tabIcon(c, subCategory === c.id)!" alt="" @error="badIcons.add(tabIcon(c, subCategory === c.id)!)" />{{ localName(c) }}</button>
         </div>
         <div class="tiles" @scroll.passive="kbOpen = false" @touchmove.passive="kbOpen = false">
           <button v-for="p in results" :key="p.id" class="tile" :class="{ out: p.trackStock && Number(p.stock) <= 0, pout: cart.partner && p.partnerSoldOut }" :data-test="cart.partner && p.partnerSoldOut ? 'tile-partner-out' : undefined" :style="{ '--cat': catColor(p.categoryId) }" @click="addProduct(p); focusSearch()">
@@ -1627,7 +1665,7 @@ async function logout() {
               <div class="small muted">{{ cart.customer.code }} · {{ cart.customer.points }} points</div>
               <div v-if="cart.wallet" class="small wallet-line"><i class="pi pi-wallet" /> {{ cardShort(cart.wallet.cardNumber) }} · {{ m(cart.wallet.balance) }}</div>
             </div>
-            <Button icon="pi pi-times" text rounded size="small" aria-label="Remove customer" @click="cart.customer = null; cart.wallet = null; cart.redeemPoints = 0" />
+            <Button icon="pi pi-times" text rounded size="small" aria-label="Remove customer" @click="cart.customer = null; cart.wallet = null; cart.redeemPoints = 0; cart.lines.forEach((l) => (l.payWithPoints = false))" />
           </template>
           <Button v-else label="Add member (F4)" icon="pi pi-user-plus" text size="small" @click="custDlg = true" />
         </div>
@@ -1645,6 +1683,8 @@ async function logout() {
               <div v-if="l.note" class="small ln-note"><i class="pi pi-comment" /> {{ l.note }}</div>
               <div class="small muted">{{ m(l.price) }} / {{ l.unit }}<span v-if="l.discount" class="neg"> · −{{ m(l.discount) }}</span></div>
               <div v-if="promos[i]?.discount" class="promo small"><i class="pi pi-tag" /> {{ promos[i].name }} −{{ m(promos[i].discount) }}</div>
+              <button v-if="l.payWithPoints && cart.customer" class="pts-btn on small" data-test="pay-points" @click.stop="togglePayWithPoints(l)"><i class="pi pi-star-fill" /> Paid with {{ (linePoints(l)?.redeem ?? 0) * l.quantity }} points · undo</button>
+              <button v-else-if="canPayWithPoints(l)" class="pts-btn small" data-test="pay-points" @click.stop="togglePayWithPoints(l)"><i class="pi pi-star" /> Pay with {{ (linePoints(l)?.redeem ?? 0) * l.quantity }} points</button>
             </div>
             <div class="qty">
               <button aria-label="Less" @click.stop="changeQty(i, -1)"><i class="pi pi-minus" /></button>
@@ -1677,7 +1717,7 @@ async function logout() {
             <span>Use points <span class="muted small">(max {{ maxRedeem }})</span></span>
             <InputNumber v-model="cart.redeemPoints" :min="0" :max="maxRedeem" size="small" :input-style="{ width: '90px', textAlign: 'right' }" />
           </div>
-          <div v-if="pointsDiscount" class="r"><span>Points</span><span class="num neg">−{{ m(pointsDiscount) }}</span></div>
+          <div v-if="pointsDiscount" class="r"><span>Points<span v-if="itemPoints.points && cart.customer" class="muted small"> ({{ itemPoints.points + (cart.redeemPoints || 0) }} used)</span></span><span class="num neg">−{{ m(pointsDiscount) }}</span></div>
           <div class="r total"><span>Total</span><span class="num">{{ m(amountDue) }}</span></div>
           <div v-if="khrRate && amountDue > 0" class="r khr-total" data-test="khr-total"><span class="small muted">in riel ({{ khrRate.toLocaleString() }})</span><span class="num">{{ formatKhr(usdToKhrUp(amountDue, khrRate)) }}</span></div>
 
@@ -2292,8 +2332,12 @@ async function logout() {
 .cats.sub { margin-top: -2px; }
 .cats.sub .chip { padding: 6px 13px; font-size: .92em; }
 .cats.sub .chip:not(.on) { background: var(--bg); }
+.pts-btn { margin-top: 4px; border: 1px dashed var(--p-primary-color); background: transparent; color: var(--p-primary-color); border-radius: 999px; padding: 2px 10px; font: inherit; font-weight: 600; cursor: pointer; }
+.pts-btn.on { border-style: solid; background: color-mix(in srgb, var(--p-primary-color) 14%, transparent); }
 .chip { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background .1s; }
 .chip:hover { border-color: var(--p-primary-color); }
+.chip:has(.chip-ic) { display: inline-flex; align-items: center; gap: 7px; padding-left: 8px; }
+.chip-ic { width: 22px; height: 22px; object-fit: contain; flex-shrink: 0; }
 .chip.on { background: var(--p-primary-color); border-color: var(--p-primary-color); color: #fff; }
 .tiles { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 10px; grid-auto-rows: max-content; align-content: start; padding: 2px; }
 .tile { --cat: #94a3b8; position: relative; text-align: left; background: var(--surface); border: 1px solid var(--border); border-top: 4px solid var(--cat); border-radius: 14px; padding: 12px; min-height: 128px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; font: inherit; color: var(--text); box-shadow: var(--shadow); transition: border-color .1s, transform .05s, box-shadow .15s; }
