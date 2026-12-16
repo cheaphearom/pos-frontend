@@ -111,6 +111,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     { to: '/zones', label: 'Zones', icon: 'pi pi-map', perm: 'stores', keywords: 'area region' },
     { to: '/printers', label: 'Printers', icon: 'pi pi-print', roles: ['STORE_MANAGER'], keywords: 'receipt kitchen ip network cash drawer' },
     { to: '/store-groups', label: 'Store groups', icon: 'pi pi-sitemap', perm: 'pricing', keywords: 'group prices' },
+    { to: '/price-groups', label: 'Price groups', icon: 'pi pi-tags', perm: 'pricing', keywords: 'price list brown app prices' },
     { to: '/delivery-partners', label: 'Delivery partners', icon: 'pi pi-car', perm: 'pricing', keywords: 'grab foodpanda nham24 payouts' },
     { to: '/audit', label: 'Audit log', icon: 'pi pi-shield', roles: ['STORE_MANAGER'], keywords: 'history security' },
     { to: '/integrations', label: 'Integrations', icon: 'pi pi-link', perm: 'integrations', keywords: 'api keys webhooks' },

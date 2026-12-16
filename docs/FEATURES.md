@@ -383,7 +383,8 @@ names fading in; search results fade in as you type. Everything stays still when
 | Stores | Branches, tax rate, currency. **Sync stores** reads BROWN's store list (dev_kid, username, data_encryption, action), previews each outlet as New / Changed / Same / Problem, and creates or updates the ticked ones: idoutlet = BROWN id, bc_outlet_no = code, zone_id N = Zone N, status 3 = open. **Sync all menus** syncs every linked store's menu | super admin |
 | Zones | Stores grouped by area (zone name, member stores, the zone's managers) | super admin, admins with the stores permission |
 | Printers | Network receipt and kitchen printers per store by IP: port, paper 58/80 mm, receipts / kitchen stations, cash drawer, copies, on/off. Each store card shows its LOK Print app (online / offline, Connect with a 6-digit code, Unlink); each printer shows Reachable / the error and last print, with Test print; the list button shows the store's print jobs with Print again | store managers (their stores), admins |
-| Store groups | Stores that share one price list (code, name, member stores) | super admin, admins with the pricing permission |
+| Price groups | Price lists: one per store group, plus BROWN APP for app orders | super admin, admins with the pricing permission |
+| Store groups | Stores that share one price list (code, name, price group, member stores) | super admin, admins with the pricing permission |
 | Delivery partners | Grab, foodpanda… (code, name, on/off, order, commission %), balance due per partner, payouts | super admin, admins with the pricing permission |
 | Integrations | API keys and webhooks with delivery log, test and retry. A key with `brown:orders` lets the BROWN App send its paid orders (see the backend README, BROWN App orders); webhook `order.status` tells BROWN when an order is preparing, ready or collected | super admin |
 
@@ -407,7 +408,7 @@ on top:
 | Card | Popup | Saved |
 |---|---|---|
 | Prices by store group & delivery partner | the group / partner / size price table; the card shows "changed" until saved | with the product's **Save** (press **Done** to go back) |
-| Price by sale type | dine-in, take-away and app prices per group, with add-ons (existing products only) | its own **Save** in the popup |
+| Price by sale type | dine-in and take-away prices per group, BROWN APP prices, with add-ons (existing products only) | its own **Save** in the popup |
 | Drink options | which option sets (size, sugar, milk…) the drink offers | with the product's **Save** |
 | Photo | upload, replace or remove the photo | with the product's **Save** |
 
@@ -417,20 +418,24 @@ Ingredients show no cards.
 
 Prices are not set per store. Each product has a **normal price**, and the product screen's price table has:
 
-- one column per **store group** (e.g. `CITY`, `TOUR`): the price in every store of that group. Empty = normal price.
-  A store without a group sells at the normal prices.
+- one row per **price group** (e.g. `ROASTERY PARK`): the price in every store of the store group that uses it, plus
+  **BROWN APP**: the price of every BROWN App / online order in every store (empty = the store's price). Empty =
+  normal price. A store without a group, or in a group with no price group, sells at the normal prices.
 - one column per **delivery partner** in each group: the price of that partner's orders. Empty = the group's price.
 - for products with sizes, one row per size.
 
-**Price by sale type** (below the table, once the product is saved): for each store group, the price for **Dine-in**,
-**Take-away** and **App** orders, with each size and add-on (e.g. dine-in $2.50, take-away $2.40, app $2.60; oat milk
-+0.60 in the shop, +0.80 in the app). An empty box = the walk-in price, shown in grey. Sugar, ice and other modifiers
+**Price by sale type** (below the table, once the product is saved): for each store group, the price for **Dine-in** and
+**Take-away**, plus one **BROWN APP** column for every store, with each size and add-on (e.g. dine-in $2.50,
+take-away $2.40, app $2.60; oat milk +0.60 in the shop, +0.80 in the app). An empty box = the walk-in price, shown in grey. Sugar, ice and other modifiers
 have no row: they are always free. At the POS the cart uses the price of the order type and is priced again when the
-cashier switches between Takeaway and Dine-in; online orders use the App price; delivery partner orders keep the
+cashier switches between Takeaway and Dine-in; BROWN App and online orders use the BROWN APP price; delivery partner orders keep the
 partner's price. A store without a kitchen has no order type and sells at the walk-in price.
 
 **Change prices** (select products → bulk) raises or lowers prices by % or $, or sets them, for the normal price, one
-store group, or one delivery partner in a group, now or at a set time (**Scheduled price changes**).
+price group, or one delivery partner in a store group, now or at a set time (**Scheduled price changes**).
+**Price groups** (Pricing → Price groups) lists the price lists: code, name, the store group using it (one store
+group each), and how many prices it has. Create one, give it to a store group (or pick it on the Store groups page),
+rename it or delete it (its stores go back to normal prices). BROWN APP is always there and cannot be deleted.
 When a store joins a group with different prices, the Store groups page shows them and lets you keep the store's prices.
 
 ### Zones

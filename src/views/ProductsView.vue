@@ -91,20 +91,23 @@ function tickAll(on: boolean) {
 }
 const storesChanged = (r: StoreRow) => !r.was || r.was.sells !== r.sells;
 
-// ── Prices per store group (empty = the normal selling price); drinks with sizes: the full price of each size
-type GroupRow = { groupId: string; name: string; stores: number; price: number | null; was?: number | null; sizes?: Record<string, number | null>; wasSizes?: string };
+// ── Prices per price group (empty = the normal selling price; BROWN APP: the store's price); drinks with sizes: the
+// full price of each size. groupId = the price group; sg = the store group using it (its delivery partner cells).
+type GroupRow = { groupId: string; name: string; kind?: string; storeGroup?: string | null; sg: string | null; stores: number; price: number | null; was?: number | null; sizes?: Record<string, number | null>; wasSizes?: string };
+type PriceGroupIn = { groupId: string; name: string; kind?: string; storeGroup?: string | null; storeGroupId?: string | null; stores: number; price: number | null };
 const groupRows = ref<GroupRow[]>([]);
 const sizes = ref<{ id: string; name: string }[]>([]);
 const normalSizes = ref<Record<string, number | null>>({});
 const sized = computed(() => sizes.value.length > 0 && !form.isIngredient);
 const canPrice = computed(() => auth.has('pricing'));
-function initGroups(gp: { groups: { groupId: string; name: string; stores: number; price: number | null }[] } | null, sp: { sizes: { id: string; name: string }[]; normal?: Record<string, number | null>; groups?: { groupId: string; prices: Record<string, number | null> }[] } | null, fresh = false) {
+function initGroups(gp: { groups: PriceGroupIn[] } | null, sp: { sizes: { id: string; name: string }[]; normal?: Record<string, number | null>; groups?: { groupId: string; prices: Record<string, number | null> }[] } | null, fresh = false) {
   sizes.value = sp?.sizes ?? [];
   normalSizes.value = sp?.normal ?? {};
   groupRows.value = (gp?.groups ?? []).map((g) => {
     const own = sp?.groups?.find((x) => x.groupId === g.groupId)?.prices;
     const sz = Object.fromEntries(sizes.value.map((o) => [o.id, own?.[o.id] ?? null]));
-    return { ...g, was: fresh ? undefined : g.price, sizes: sz, wasSizes: fresh ? undefined : JSON.stringify(sz) };
+    const { storeGroupId, ...rest } = g;
+    return { ...rest, sg: storeGroupId ?? null, was: fresh ? undefined : g.price, sizes: sz, wasSizes: fresh ? undefined : JSON.stringify(sz) };
   });
 }
 const groupChanged = (r: GroupRow) => r.was === undefined ? r.price !== null : r.was !== r.price;
@@ -130,16 +133,19 @@ function initPartners(pp: PartnerData | null) {
   // active partners, and turned-off ones that still have prices for this product
   partnerCols.value = (pp?.partners ?? []).filter((p) => p.isActive || rows.some((r) => r.partnerId === p.id));
   // only partners some group works with
-  if (pp?.groupPartners) partnerCols.value = partnerCols.value.filter((p) => groupRows.value.some((g) => works(p.id, g.groupId)));
+  if (pp?.groupPartners) partnerCols.value = partnerCols.value.filter((p) => groupRows.value.some((g) => g.sg && works(p.id, g.sg)));
   for (const p of partnerCols.value) for (const g of groupRows.value) {
-    if (!works(p.id, g.groupId)) continue;
-    const r = rows.find((x) => x.partnerId === p.id && x.groupId === g.groupId);
-    const sold = !pp?.unlisted?.some((u) => u.partnerId === p.id && u.groupId === g.groupId);
+    // partner prices are per store group: only rows of a price group that a store group uses
+    if (!g.sg || !works(p.id, g.sg)) continue;
+    const r = rows.find((x) => x.partnerId === p.id && x.groupId === g.sg);
+    const sold = !pp?.unlisted?.some((u) => u.partnerId === p.id && u.groupId === g.sg);
     const cell = { price: r?.price ?? null, sizes: Object.fromEntries(sizes.value.map((o) => [o.id, r?.sizes?.[o.id] ?? null])), sold };
-    partnerCells[pkey(p.id, g.groupId)] = { ...cell, was: cellSig(cell) };
+    partnerCells[pkey(p.id, g.sg)] = { ...cell, was: cellSig(cell) };
   }
 }
-const cell = (partnerId: string, groupId: string) => partnerCells[pkey(partnerId, groupId)];
+const cell = (partnerId: string, sg: string | null) => (sg ? partnerCells[pkey(partnerId, sg)] : undefined) as PartnerCell;
+/** How a price group row is described: its store group, or BROWN APP's every store */
+const groupNote = (g: GroupRow) => (g.kind === 'APP' ? 'BROWN App orders, every store' : g.storeGroup ? `${g.storeGroup} · ${g.stores} store(s)` : 'no store group');
 /** The walk-in price in a group (its own or the normal one), shown in the partner inputs when empty */
 const walkInPrice = (g: GroupRow) => g.price ?? form.sellPrice ?? 0;
 // ── Prices per sale type (dine-in, take-away, app): its own component, saved after the group prices
@@ -200,7 +206,7 @@ const optionSummary = computed(() => {
   return names.length ? names.join(', ') : 'None';
 });
 /** The group of the store chosen at the top of the admin portal */
-const hereGroup = computed(() => groupRows.value.find((g) => g.groupId === (app.currentStore as any)?.groupId) ?? null);
+const hereGroup = computed(() => groupRows.value.find((g) => !!g.sg && g.sg === (app.currentStore as any)?.groupId) ?? null);
 
 /** Turn "sold in this store" on or off from the list (super admin, or this store's manager). */
 async function toggleListed(p: Product, on: boolean) {
@@ -235,17 +241,21 @@ function openHistory(p?: { id: string; name: string } | null) {
 // ── Bulk price change: tick products, choose the change, preview old → new, apply
 const selected = ref<Product[]>([]);
 const bulkDlg = ref(false);
-const bulk = reactive({ scope: 'ALL' as 'ALL' | 'GROUP' | 'PARTNER', groupId: null as string | null, partnerId: null as string | null, type: 'PERCENT' as 'PERCENT' | 'AMOUNT' | 'SET', value: null as number | null, round: null as number | null, busy: false, when: 'NOW' as 'NOW' | 'LATER', runAt: null as Date | null });
+const bulk = reactive({ scope: 'ALL' as 'ALL' | 'GROUP' | 'PARTNER', groupId: null as string | null, priceGroupId: null as string | null, partnerId: null as string | null, type: 'PERCENT' as 'PERCENT' | 'AMOUNT' | 'SET', value: null as number | null, round: null as number | null, busy: false, when: 'NOW' as 'NOW' | 'LATER', runAt: null as Date | null });
 const fmtWhen = (d: Date | string | null) => (d ? new Date(d).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 const minRunAt = computed(() => new Date(Date.now() + 2 * 60_000));
 const bulkPreview = ref<any>(null);
 /** The settings the preview was made with: Apply only applies what was previewed */
-const bulkKey = computed(() => JSON.stringify([bulk.scope, bulk.groupId, bulk.partnerId, bulk.type, bulk.value, bulk.round, selected.value.map((p) => p.id)]));
+const bulkKey = computed(() => JSON.stringify([bulk.scope, bulk.groupId, bulk.priceGroupId, bulk.partnerId, bulk.type, bulk.value, bulk.round, selected.value.map((p) => p.id)]));
 const groupList = ref<{ id: string; name: string; stores: unknown[] }[]>([]);
+/** One price group: its walk-in prices (BROWN APP: the app prices) */
+const pgList = ref<{ id: string; name: string; label: string; storeGroup: { id: string } | null }[]>([]);
 const partnerList = ref<PartnerCol[]>([]);
 const previewKey = ref('');
 const bulkBody = () => ({
-  productIds: selected.value.map((p) => p.id), scope: bulk.scope, groupId: bulk.scope !== 'ALL' ? bulk.groupId ?? undefined : undefined,
+  productIds: selected.value.map((p) => p.id), scope: bulk.scope,
+  // GROUP: a price group; PARTNER: a store group
+  groupId: bulk.scope === 'GROUP' ? bulk.priceGroupId ?? undefined : bulk.scope === 'PARTNER' ? bulk.groupId ?? undefined : undefined,
   partnerId: bulk.scope === 'PARTNER' ? bulk.partnerId ?? undefined : undefined,
   change: { type: bulk.type, value: bulk.value }, round: bulk.round ?? undefined,
 });
@@ -261,6 +271,10 @@ async function openBulk() {
     groupList.value = r.groups;
     if (!bulk.groupId || !r.groups.some((g) => g.id === bulk.groupId)) bulk.groupId = r.groups.find((g) => g.id === (app.currentStore as any)?.groupId)?.id ?? r.groups[0]?.id ?? null;
   }).catch(() => (groupList.value = []));
+  api.get<any[]>('/price-groups').then((pgs) => {
+    pgList.value = pgs.map((g) => ({ ...g, label: g.kind === 'APP' ? `${g.name} (BROWN App, every store)` : g.storeGroup ? `${g.name} (${g.storeGroup.name})` : `${g.name} (no store group)` }));
+    if (!bulk.priceGroupId || !pgList.value.some((g) => g.id === bulk.priceGroupId)) bulk.priceGroupId = pgList.value.find((g) => g.storeGroup?.id === (app.currentStore as any)?.groupId)?.id ?? pgList.value[0]?.id ?? null;
+  }).catch(() => (pgList.value = []));
   api.get<PartnerCol[]>('/delivery-partners').then((ps) => {
     partnerList.value = ps.filter((p) => p.isActive);
     if (!bulk.partnerId || !partnerList.value.some((p) => p.id === bulk.partnerId)) bulk.partnerId = partnerList.value[0]?.id ?? null;
@@ -271,7 +285,8 @@ async function openBulk() {
 }
 async function previewBulk() {
   if (bulk.value === null) return notify.error(bulk.type === 'SET' ? 'Type the new price' : 'Type how much to change');
-  if (bulk.scope !== 'ALL' && !bulk.groupId) return notify.error('Choose the store group');
+  if (bulk.scope === 'GROUP' && !bulk.priceGroupId) return notify.error('Choose the price group');
+  if (bulk.scope === 'PARTNER' && !bulk.groupId) return notify.error('Choose the store group');
   if (bulk.scope === 'PARTNER' && !bulk.partnerId) return notify.error('Choose the delivery partner');
   if (bulk.type === 'SET' && bulk.value < 0) return notify.error('A price cannot be below $0');
   bulk.busy = true;
@@ -402,8 +417,8 @@ function openNew(ingredient = false) {
   sizes.value = [];
   groupRows.value = [];
   partnerCols.value = [];
-  if (canPrice.value) Promise.all([api.get<any>('/store-groups'), api.get<PartnerCol[]>('/delivery-partners').catch(() => [])]).then(([r, ps]) => {
-    initGroups({ groups: r.groups.map((g: any) => ({ groupId: g.id, name: g.name, stores: g.stores.length, price: null })) }, null, true);
+  if (canPrice.value) Promise.all([api.get<any>('/store-groups'), api.get<any[]>('/price-groups'), api.get<PartnerCol[]>('/delivery-partners').catch(() => [])]).then(([r, pgs, ps]) => {
+    initGroups({ groups: pgs.map((g: any) => ({ groupId: g.id, name: g.name, kind: g.kind, storeGroup: g.storeGroup?.name ?? null, storeGroupId: g.storeGroup?.id ?? null, stores: g.storeGroup?.stores ?? 0, price: null })) }, null, true);
     initPartners({ partners: ps, rows: [], groupPartners: Object.fromEntries(r.groups.map((g: any) => [g.id, g.partnerIds ?? []])) });
   }).catch(() => {});
   resetPhoto();
@@ -469,12 +484,12 @@ async function save() {
         if (changed.length) await api.put(`/store-groups/products/${pid}`, { groups: changed.map((g) => ({ groupId: g.groupId, price: g.price })) });
       }
       // delivery partner prices (empty = the group's walk-in price)
-      const prow = partnerCols.value.flatMap((p) => groupRows.value.map((g) => ({ p, g, c: cell(p.id, g.groupId) })))
+      const prow = partnerCols.value.flatMap((p) => groupRows.value.map((g) => ({ p, g, c: cell(p.id, g.sg) })))
         .filter((x) => x.c && cellSig(x.c) !== x.c.was)
         .map(({ p, g, c }) => ({
           ...(sized.value
-            ? { partnerId: p.id, groupId: g.groupId, sizes: sizes.value.map((o) => ({ optionId: o.id, price: c.sizes[o.id] ?? null })) }
-            : { partnerId: p.id, groupId: g.groupId, price: c.price }),
+            ? { partnerId: p.id, groupId: g.sg!, sizes: sizes.value.map((o) => ({ optionId: o.id, price: c.sizes[o.id] ?? null })) }
+            : { partnerId: p.id, groupId: g.sg!, price: c.price }),
           // sold or not: sent when switched (a new product: only when switched off)
           ...((c.was ? soldSig(c) : !c.sold) && { sold: c.sold }),
         }));
@@ -648,11 +663,12 @@ onMounted(async () => {
         <p class="muted" style="margin: 0">{{ selected.length }} product(s) ticked. Check the preview, then Apply. Tills get the new prices within 5 minutes.</p>
         <div class="field"><label>Where</label>
           <div class="row" style="gap: 10px; flex-wrap: wrap">
-            <SelectButton v-model="bulk.scope" :options="[{ l: 'All stores', v: 'ALL' }, { l: 'One store group', v: 'GROUP' }, ...(partnerList.length ? [{ l: 'Delivery partner', v: 'PARTNER' }] : [])]" option-label="l" option-value="v" :allow-empty="false" data-test="bulk-scope" />
+            <SelectButton v-model="bulk.scope" :options="[{ l: 'All stores', v: 'ALL' }, { l: 'One price group', v: 'GROUP' }, ...(partnerList.length ? [{ l: 'Delivery partner', v: 'PARTNER' }] : [])]" option-label="l" option-value="v" :allow-empty="false" data-test="bulk-scope" />
             <Select v-if="bulk.scope === 'PARTNER'" v-model="bulk.partnerId" :options="partnerList" :option-label="(p: PartnerCol) => `${p.code} · ${p.name}`" option-value="id" placeholder="Choose the partner" data-test="bulk-partner" />
-            <Select v-if="bulk.scope !== 'ALL'" v-model="bulk.groupId" :options="bulk.scope === 'PARTNER' ? groupList.filter((g: any) => g.partnerIds?.includes(bulk.partnerId)) : groupList" option-label="name" option-value="id" placeholder="Choose the group" data-test="bulk-group" />
+            <Select v-if="bulk.scope === 'GROUP'" v-model="bulk.priceGroupId" :options="pgList" option-label="label" option-value="id" placeholder="Choose the price group" data-test="bulk-group" />
+            <Select v-if="bulk.scope === 'PARTNER'" v-model="bulk.groupId" :options="groupList.filter((g: any) => g.partnerIds?.includes(bulk.partnerId))" option-label="name" option-value="id" placeholder="Choose the store group" data-test="bulk-group" />
           </div>
-          <span class="hint">{{ bulk.scope === 'ALL' ? 'The normal price and every store group\'s own price and size prices (not delivery partner prices).' : bulk.scope === 'GROUP' ? `Only this group's walk-in prices (its price and size prices), in all its stores. Other groups keep theirs.` : 'Only this partner\'s prices in this group. A product without a partner price starts from the group\'s walk-in price.' }}</span>
+          <span class="hint">{{ bulk.scope === 'ALL' ? 'The normal price and every price group\'s own price and size prices, BROWN APP too (not delivery partner prices).' : bulk.scope === 'GROUP' ? `Only this price group's prices (its price and size prices), in all the stores of its store group. Other price groups keep theirs.` : 'Only this partner\'s prices in this group. A product without a partner price starts from the group\'s walk-in price.' }}</span>
         </div>
         <div class="form-2">
           <div class="field"><label>Change</label>
@@ -811,35 +827,35 @@ onMounted(async () => {
                   <div class="field" data-test="group-prices">
             <span class="hint">({{ sized ? 'full price of each size; empty = not offered' : 'empty = the selling price above' }})</span>
             <div v-if="loadingStores" class="small muted">Loading the prices…</div>
-            <div v-else-if="!groupRows.length" class="small muted">No store groups yet: create them on the Store groups page.</div>
+            <div v-else-if="!groupRows.length" class="small muted">No price groups yet: create them on the Price groups page.</div>
             <div v-else class="gp">
               <table>
-                <thead><tr><th>Group</th><th v-if="!sized" class="r">{{ partnerCols.length ? 'Walk-in' : 'Price' }}</th>
+                <thead><tr><th>Price group</th><th v-if="!sized" class="r">{{ partnerCols.length ? 'Walk-in' : 'Price' }}</th>
                   <th v-for="p in (sized ? [] : partnerCols)" :key="p.id" class="r partner-h" :class="{ off: !p.isActive }" :title="p.name">{{ p.code }}</th>
                   <th v-for="o in (sized ? sizes : [])" :key="o.id" class="r">{{ o.name }}</th></tr></thead>
                 <tbody>
                   <tr v-if="sized" class="normal"><td class="muted">Normal <span class="small">(no group)</span></td><td v-for="o in sizes" :key="o.id" class="r muted">{{ normalSizes[o.id] != null ? money(normalSizes[o.id]!, cur) : '—' }}</td></tr>
                   <tr v-for="g in groupRows" :key="g.groupId" :class="{ here: g === hereGroup }" data-test="group-price-row">
-                    <td><b>{{ g.name }}</b> <span class="small muted">{{ g.stores }} store(s)</span><Tag v-if="g === hereGroup" :value="app.currentStore?.code" severity="info" class="here-tag" /></td>
-                    <td v-if="!sized" class="r"><InputNumber v-model="g.price" :placeholder="money(form.sellPrice || 0, cur)" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :input-id="'gp-' + g.groupId" /></td>
+                    <td><b>{{ g.name }}</b> <span class="small muted">{{ groupNote(g) }}</span><Tag v-if="g === hereGroup" :value="app.currentStore?.code" severity="info" class="here-tag" /></td>
+                    <td v-if="!sized" class="r"><InputNumber v-model="g.price" :placeholder="g.kind === 'APP' ? 'store' : money(form.sellPrice || 0, cur)" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :input-id="'gp-' + g.groupId" /></td>
                     <td v-for="p in (sized ? [] : partnerCols)" :key="p.id" class="r partner-c" data-test="partner-price-cell">
-                      <div v-if="cell(p.id, g.groupId)" class="pcell" :class="{ unsold: !cell(p.id, g.groupId).sold }">
-                        <InputNumber v-model="cell(p.id, g.groupId).price" :placeholder="cell(p.id, g.groupId).sold ? money(walkInPrice(g), cur) : '—'" :disabled="!cell(p.id, g.groupId).sold" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :input-id="`pp-${p.code}-${g.groupId}`" :aria-label="`${p.code} price in ${g.name}`" />
-                        <label class="sold-l" :for="`ps-${p.code}-${g.groupId}`">
-                          <Checkbox v-model="cell(p.id, g.groupId).sold" binary :input-id="`ps-${p.code}-${g.groupId}`" :aria-label="`${p.code} sells it in ${g.name}`" data-test="partner-sold" />
-                          {{ cell(p.id, g.groupId).sold ? 'sold' : 'not sold' }}
+                      <div v-if="cell(p.id, g.sg)" class="pcell" :class="{ unsold: !cell(p.id, g.sg).sold }">
+                        <InputNumber v-model="cell(p.id, g.sg).price" :placeholder="cell(p.id, g.sg).sold ? money(walkInPrice(g), cur) : '—'" :disabled="!cell(p.id, g.sg).sold" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :input-id="`pp-${p.code}-${g.sg}`" :aria-label="`${p.code} price in ${g.name}`" />
+                        <label class="sold-l" :for="`ps-${p.code}-${g.sg}`">
+                          <Checkbox v-model="cell(p.id, g.sg).sold" binary :input-id="`ps-${p.code}-${g.sg}`" :aria-label="`${p.code} sells it in ${g.name}`" data-test="partner-sold" />
+                          {{ cell(p.id, g.sg).sold ? 'sold' : 'not sold' }}
                         </label>
                       </div>
-                      <span v-else class="muted small" v-tooltip.top="`${g.name} does not work with ${p.code}`" data-test="partner-no-group">—</span>
+                      <span v-else class="muted small" v-tooltip.top="g.sg ? `${g.name} does not work with ${p.code}` : `${g.name} has no store group: no delivery partner prices`" data-test="partner-no-group">—</span>
                     </td>
                     <td v-for="o in (sized ? sizes : [])" :key="o.id" class="r"><InputNumber v-model="g.sizes![o.id]" placeholder="—" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" /></td>
                   </tr>
                   <template v-if="sized">
                     <template v-for="g in groupRows" :key="'pp' + g.groupId">
-                      <tr v-for="p in partnerCols.filter((x) => cell(x.id, g.groupId))" :key="p.id + g.groupId" class="partner-r" :class="{ unsold: !cell(p.id, g.groupId).sold }" data-test="partner-size-row">
-                        <td><Checkbox v-model="cell(p.id, g.groupId).sold" binary :aria-label="`${p.code} sells it in ${g.name}`" v-tooltip.top="cell(p.id, g.groupId).sold ? `Sold on ${p.code} (untick: not on ${p.code} in ${g.name})` : `Not sold on ${p.code} in ${g.name}`" data-test="partner-sold" />
-                          <span class="pcode" :class="{ off: !p.isActive }">{{ p.code }}</span> <span class="small muted">{{ g.name }}</span><span v-if="!cell(p.id, g.groupId).sold" class="small nsold"> · not sold</span></td>
-                        <td v-for="o in sizes" :key="o.id" class="r"><InputNumber v-model="cell(p.id, g.groupId).sizes[o.id]" :disabled="!cell(p.id, g.groupId).sold" :placeholder="g.sizes?.[o.id] != null ? money(g.sizes[o.id]!, cur) : '—'" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :aria-label="`${p.code} ${o.name} in ${g.name}`" /></td>
+                      <tr v-for="p in partnerCols.filter((x) => cell(x.id, g.sg))" :key="p.id + g.groupId" class="partner-r" :class="{ unsold: !cell(p.id, g.sg).sold }" data-test="partner-size-row">
+                        <td><Checkbox v-model="cell(p.id, g.sg).sold" binary :aria-label="`${p.code} sells it in ${g.name}`" v-tooltip.top="cell(p.id, g.sg).sold ? `Sold on ${p.code} (untick: not on ${p.code} in ${g.name})` : `Not sold on ${p.code} in ${g.name}`" data-test="partner-sold" />
+                          <span class="pcode" :class="{ off: !p.isActive }">{{ p.code }}</span> <span class="small muted">{{ g.name }}</span><span v-if="!cell(p.id, g.sg).sold" class="small nsold"> · not sold</span></td>
+                        <td v-for="o in sizes" :key="o.id" class="r"><InputNumber v-model="cell(p.id, g.sg).sizes[o.id]" :disabled="!cell(p.id, g.sg).sold" :placeholder="g.sizes?.[o.id] != null ? money(g.sizes[o.id]!, cur) : '—'" mode="decimal" :min-fraction-digits="2" :max-fraction-digits="2" :min="0" input-class="gp-in" :aria-label="`${p.code} ${o.name} in ${g.name}`" /></td>
                       </tr>
                     </template>
                   </template>
@@ -847,7 +863,8 @@ onMounted(async () => {
               </table>
             </div>
             <span v-if="partnerCols.length" class="hint">Delivery partners (GRAB…): empty = the group's walk-in price. A partner order at the POS uses the partner's price in the store's group. Untick ☑ = not sold on that partner in that group. — = the group does not work with the partner.</span>
-            <div class="row small" style="gap: 14px"><RouterLink to="/store-groups">Manage store groups</RouterLink><RouterLink to="/delivery-partners">Delivery partners</RouterLink></div>
+            <span class="hint">BROWN APP prices every BROWN App order in every store; empty = the store's own price.</span>
+            <div class="row small" style="gap: 14px"><RouterLink to="/price-groups">Price groups</RouterLink><RouterLink to="/store-groups">Store groups</RouterLink><RouterLink to="/delivery-partners">Delivery partners</RouterLink></div>
           </div>
       <template #footer><span class="small muted foot-note">Saved with the product's Save.</span><Button label="Done" icon="pi pi-check" data-test="sec-done" @click="sec = null" /></template>
     </Dialog>
