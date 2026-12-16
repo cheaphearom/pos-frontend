@@ -28,7 +28,7 @@
     "test:member-types": "node test/member-types.e2e.cjs",
     "test:brown-stores": "node test/brown-stores.e2e.cjs",
     "test:item-points": "node test/item-points.e2e.cjs",
-    "test:brown-qr": "node test/brown-qr.e2e.cjs"
+    "test:brown-member-link": "node test/brown-member-link.e2e.cjs"
   },
   "dependencies": {
     "@primeuix/themes": "^1.2.1",

@@ -108,6 +108,12 @@ const khqrImg = ref('');
 watch(() => khqr.value?.qr, async (qr) => {
   khqrImg.value = qr ? await QRCode.toDataURL(qr, { width: 420, margin: 1, errorCorrectionLevel: 'M' }) : '';
 }, { immediate: true });
+const memberLink = computed(() => state.value?.memberLink ?? null);
+const memberLinkImg = ref('');
+watch(() => memberLink.value?.qr, async (qr) => {
+  memberLinkImg.value = qr ? await QRCode.toDataURL(qr, { width: 420, margin: 1, errorCorrectionLevel: 'M' }) : '';
+});
+const linkSecondsLeft = computed(() => (memberLink.value ? Math.max(0, Math.round((new Date(memberLink.value.expiresAt).getTime() - now.value.getTime()) / 1000)) : 0));
 const secondsLeft = computed(() => (khqr.value ? Math.max(0, Math.round((new Date(khqr.value.expiresAt).getTime() - now.value.getTime()) / 1000)) : 0));
 
 // ── Clock, fullscreen, hide cursor
@@ -164,7 +170,16 @@ onBeforeUnmount(() => {
         <div class="clock">{{ clockText }}</div>
         <div class="date">{{ dateText }}</div>
       </div>
-      <Transition name="fade" mode="out-in">
+      <div v-if="memberLink && linkSecondsLeft > 0" class="pay-qr idle-link" data-test="cd-brown-qr">
+        <div class="scan">Scan with BROWN App</div>
+        <div class="khqr-card">
+          <div class="khqr-head brown-head">BROWN member</div>
+          <img v-if="memberLinkImg" :src="memberLinkImg" alt="BROWN App member QR" />
+          <div class="khqr-amount brown-sub">Collect points · use your member deals</div>
+        </div>
+        <div class="small-muted">Open the BROWN App and scan · {{ Math.floor(linkSecondsLeft / 60) }}:{{ String(linkSecondsLeft % 60).padStart(2, '0') }}</div>
+      </div>
+      <Transition v-else name="fade" mode="out-in">
         <div v-if="currentPromo" :key="currentPromo.id" class="promo-card">
           <div class="promo-tag"><i class="pi pi-tag" /> Today's deal</div>
           <div class="promo-name">{{ currentPromo.name }}</div>
@@ -246,6 +261,16 @@ onBeforeUnmount(() => {
             <div class="khqr-amount">{{ money(khqr.amount) }}</div>
           </div>
           <div class="small-muted">Use any Cambodian banking app · {{ Math.floor(secondsLeft / 60) }}:{{ String(secondsLeft % 60).padStart(2, '0') }}</div>
+        </div>
+        <!-- BROWN App member QR: the customer scans it in the BROWN app -->
+        <div v-else-if="memberLink && linkSecondsLeft > 0" class="pay-qr" data-test="cd-brown-qr">
+          <div class="scan">Scan with BROWN App</div>
+          <div class="khqr-card">
+            <div class="khqr-head brown-head">BROWN member</div>
+            <img v-if="memberLinkImg" :src="memberLinkImg" alt="BROWN App member QR" />
+            <div class="khqr-amount brown-sub">Collect points · use your member deals</div>
+          </div>
+          <div class="small-muted">Open the BROWN App and scan · {{ Math.floor(linkSecondsLeft / 60) }}:{{ String(linkSecondsLeft % 60).padStart(2, '0') }}</div>
         </div>
         <!-- Pictures uploaded in the admin (Customer display page) -->
         <div v-else-if="currentSlide" class="slides">
@@ -410,4 +435,7 @@ h1 { margin: .1em 0; font-size: 2.6em; line-height: 1.1; color: var(--text); }
   .media { min-height: 34vh; border-left: 0; border-top: 1px solid var(--line); }
   .cd { font-size: 18px; }
 }
+.brown-head { background: #5b3a1e; }
+.brown-sub { font-size: 1em; font-weight: 700; padding: 0 1em 2vh; }
+.idle-link .khqr-card { width: min(80vw, 40vh); }
 </style>
