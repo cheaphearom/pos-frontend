@@ -14,6 +14,7 @@ import NumPad from '@/components/NumPad.vue';
 import KeyboardToggle from '@/components/KeyboardToggle.vue';
 import { BIG_ZOOM, useBigMode } from '@/composables/useBigMode';
 import { useTouchKeyboard } from '@/composables/useTouchKeyboard';
+import QRCode from 'qrcode';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { api, ApiError } from '@/api/client';
@@ -542,7 +543,7 @@ async function scanCode(code: string) {
       setCustomer(r.customer);
       const c = r.customer;
       const parts = [`${c.points} points`, ...(c.walletBalance != null ? [`wallet ${m(c.walletBalance)}`] : []), ...(c.type?.isActive ? [c.type.code] : [])];
-      return notify.success(`${r.via === 'brown' ? 'BROWN member' : 'Member'} ${c.name}`, parts.join(' · '));
+      return notify.success(`Member ${c.name}`, parts.join(' · '));
     }
     if (r.kind === 'voucher') return useVoucher(r.voucher);
     if (r.kind === 'coupon') {
@@ -674,6 +675,7 @@ async function createCustomer() {
 const memberType = (c: any) => (c?.type?.isActive ? { typeId: c.type.id as string, typeCode: c.type.code as string } : { typeId: null, typeCode: null });
 function setCustomer(c: any) {
   if (partnerNoLoyalty()) return;
+  if (brownLink.value) cancelBrownLink();
   cart.customer = { id: c.id, name: c.name, code: c.code, phone: c.phone, points: c.points, ...(c.walletBalance != null && { walletBalance: Number(c.walletBalance) }), ...memberType(c) };
   cart.redeemPoints = 0;
   custDlg.value = false;
@@ -681,6 +683,61 @@ function setCustomer(c: any) {
   newCust.show = false;
   focusSearch();
 }
+
+// ───────────── BROWN App member: QR on the customer display ─────────────
+// The cashier taps "BROWN App"; the customer display shows a one-time QR; the customer scans it in the BROWN app and
+// BROWN's server sends who they are. The till asks every 2 seconds and puts the member on the sale.
+const brownLink = ref<{ id: string; qr: string; expiresAt: string } | null>(null);
+const brownLinkImg = ref('');
+const brownLinkLeft = ref(0);
+let brownLinkPoll: ReturnType<typeof setInterval> | undefined;
+let brownLinkTick: ReturnType<typeof setInterval> | undefined;
+function stopBrownLink() {
+  clearInterval(brownLinkPoll);
+  clearInterval(brownLinkTick);
+  brownLink.value = null;
+  brownLinkImg.value = '';
+}
+async function startBrownLink() {
+  if (partnerNoLoyalty()) return;
+  if (!online.value) return notify.error('The BROWN App member QR needs an internet connection.');
+  stopBrownLink();
+  try {
+    const r = await api.post('/member-links', { storeId: app.currentStoreId });
+    brownLink.value = { id: r.id, qr: r.qr, expiresAt: r.expiresAt };
+    brownLinkImg.value = await QRCode.toDataURL(r.qr, { width: 260, margin: 1, errorCorrectionLevel: 'M' });
+    const tick = () => {
+      brownLinkLeft.value = brownLink.value ? Math.max(0, Math.round((new Date(brownLink.value.expiresAt).getTime() - Date.now()) / 1000)) : 0;
+    };
+    tick();
+    brownLinkTick = setInterval(tick, 1000);
+    brownLinkPoll = setInterval(checkBrownLink, 2000);
+  } catch (e) { notify.error(e); }
+}
+async function checkBrownLink() {
+  const link = brownLink.value;
+  if (!link) return;
+  try {
+    const r = await api.get(`/member-links/${link.id}`);
+    if (brownLink.value?.id !== link.id) return;
+    if (r.status === 'LINKED' && r.customer) {
+      stopBrownLink();
+      setCustomer(r.customer);
+      const c = r.customer;
+      const parts = [`${c.points} points`, ...(c.walletBalance != null ? [`wallet ${m(c.walletBalance)}`] : []), ...(c.type?.isActive ? [c.type.code] : [])];
+      notify.success(`BROWN member ${c.name}`, parts.join(' · '));
+    } else if (r.status === 'EXPIRED' || r.status === 'CANCELLED') {
+      stopBrownLink();
+      if (r.status === 'EXPIRED') notify.warn('BROWN App QR expired', 'Nobody scanned it. Tap BROWN App again for a new one.');
+    }
+  } catch { /* try again on the next tick */ }
+}
+async function cancelBrownLink() {
+  const link = brownLink.value;
+  stopBrownLink();
+  if (link) api.del(`/member-links/${link.id}`).catch(() => undefined);
+}
+onBeforeUnmount(cancelBrownLink);
 
 // ───────────── Discounts, hold, note ─────────────
 const discDlg = ref(false);
@@ -1367,6 +1424,7 @@ const displayState = computed<DisplayState>(() => {
     totals: { subtotal: t?.subtotal ?? 0, discount: t?.discountTotal ?? 0, tax: t?.taxTotal ?? 0, points: pointsDiscount.value, total: amountDue.value, items: itemCount.value, ...discountParts.value },
     coupon: cart.coupon && coupon.value.discount ? { code: cart.coupon.code, name: cart.coupon.name, amount: coupon.value.discount } : null,
     voucher: cart.voucher ? { code: cart.voucher.code, balance: Number(cart.voucher.balance) } : null,
+    memberLink: brownLink.value ? { qr: brownLink.value.qr, expiresAt: brownLink.value.expiresAt } : null,
   };
   if (doneInfo.value && !cart.lines.length) return { ...base, mode: 'done', done: doneInfo.value };
   if (payment.value && payProgress.value) return { ...base, mode: 'pay', payment: payProgress.value };
@@ -1669,7 +1727,18 @@ async function logout() {
             </div>
             <Button icon="pi pi-times" text rounded size="small" aria-label="Remove customer" @click="cart.customer = null; cart.wallet = null; cart.redeemPoints = 0; cart.lines.forEach((l) => (l.payWithPoints = false))" />
           </template>
-          <Button v-else label="Add member (F4)" icon="pi pi-user-plus" text size="small" @click="custDlg = true" />
+          <div v-else-if="brownLink" class="brown-link" data-test="pos-brown-waiting">
+            <img v-if="!displayConnected && brownLinkImg" :src="brownLinkImg" alt="BROWN App member QR" class="brown-link-qr" data-test="pos-brown-qr" />
+            <div style="flex: 1; min-width: 0">
+              <b><i class="pi pi-mobile" /> Waiting for BROWN App scan</b>
+              <div class="small muted">{{ displayConnected ? 'QR on the customer display' : 'Customer scans this QR' }} · {{ Math.floor(brownLinkLeft / 60) }}:{{ String(brownLinkLeft % 60).padStart(2, '0') }}</div>
+            </div>
+            <Button label="Cancel" text size="small" severity="secondary" data-test="pos-brown-cancel" @click="cancelBrownLink" />
+          </div>
+          <div v-else class="row" style="gap: 2px; flex-wrap: wrap">
+            <Button label="Add member (F4)" icon="pi pi-user-plus" text size="small" @click="custDlg = true" />
+            <Button label="BROWN App" icon="pi pi-qrcode" text size="small" title="Show a QR on the customer display for the BROWN App" data-test="pos-brown-link" @click="startBrownLink" />
+          </div>
         </div>
         <div v-if="cart.onlineOrderId" class="online-link">
           <i class="pi pi-globe" />
@@ -2539,4 +2608,7 @@ body > #print-receipt { display: block !important; }
 .sold-list { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow: auto; }
 .sold-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--p-content-border-color); }
 .rider-ready { color: var(--p-green-600); font-weight: 600; }
+.brown-link { display: flex; align-items: center; gap: 10px; width: 100%; }
+.brown-link b .pi { color: #8b5a2b; }
+.brown-link-qr { width: 104px; height: 104px; border-radius: 6px; background: #fff; flex: none; }
 </style>

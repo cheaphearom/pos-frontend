@@ -47,6 +47,8 @@ export interface DisplayState {
   /** Gift voucher scanned for this sale (paid with it in the payment window) */
   voucher?: { code: string; balance: number } | null;
   customer?: { name: string; points: number } | null;
+  /** "Scan with BROWN App" member QR, while the till waits for the customer to scan it */
+  memberLink?: { qr: string; expiresAt: string } | null;
   /** While paying */
   payment?: PaymentProgress | null;
   /** After the sale */
