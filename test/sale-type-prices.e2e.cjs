@@ -52,7 +52,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   const box = adm.locator('[data-test=sale-type-prices]');
   await box.locator('table').waitFor({ timeout: 8000 });
   const heads = (await box.locator('thead th').allInnerTexts()).map((x) => x.trim());
-  ok(heads.slice(1).join() === 'Walk-in,Dine-in,Take-away,App', `columns: ${heads.slice(1).join(' | ')}`);
+  ok(heads.slice(1).map((h) => h.split('\n')[0]).join() === 'Walk-in,Dine-in,Take-away,BROWN APP' && heads[4].includes('every store'), `columns: ${heads.slice(1).join(' | ').replace(/\n/g, ' ')}`);
   ok((await box.locator('[data-test=st-group]').innerText()).includes(city.name), `store group picker, ${city.name} chosen (PP01's group)`);
   ok(await box.locator('[data-test="st-row-Large"]').count() === 1 && await box.locator('[data-test="st-row-Oat milk"]').count() === 1, 'rows: sizes and add-ons');
   ok(await box.locator('[data-test="st-row-50%"]').count() === 0, 'no row for sugar or ice (modifiers are free)');
@@ -66,7 +66,8 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   const after = await call('GET', `/sale-type-prices/products/${latte.id}`);
   const rows = after.groups.find((g) => g.groupId === city.groupId).rows;
   ok(Math.abs(rows.TAKEAWAY?.sizes?.[large.id] - (wLarge - 0.1)) < 0.005, `saved: take-away Large $${rows.TAKEAWAY?.sizes?.[large.id]}`);
-  ok(Math.abs(rows.APP?.sizes?.[large.id] - (wLarge + 0.1)) < 0.005 && Math.abs(rows.APP?.addons?.[oat.id] - 0.8) < 0.005, `saved: app Large $${rows.APP?.sizes?.[large.id]}, oat milk +${rows.APP?.addons?.[oat.id]}`);
+  const appRow = after.app?.row;
+  ok(Math.abs(appRow?.sizes?.[large.id] - (wLarge + 0.1)) < 0.005 && Math.abs(appRow?.addons?.[oat.id] - 0.8) < 0.005, `saved: BROWN APP Large $${appRow?.sizes?.[large.id]}, oat milk +${appRow?.addons?.[oat.id]}`);
   ok(rows.DINE_IN === null, 'dine-in left empty: walk-in prices');
 
   // ── POS: take-away vs dine-in
@@ -104,7 +105,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   if (full?.id) await call('POST', `/sales/${full.id}/void`, { reason: 'sale type prices e2e' });
 
   // ── back to the walk-in prices
-  await call('PUT', `/sale-type-prices/products/${latte.id}`, { rows: ['TAKEAWAY', 'APP'].map((t) => ({ saleType: t, groupId: city.groupId, sizes: before.sizes.map((s) => ({ optionId: s.id, price: null })), addons: [{ optionId: oat.id, price: null }] })) });
+  await call('PUT', `/sale-type-prices/products/${latte.id}`, { rows: ['TAKEAWAY', 'APP'].map((t) => ({ saleType: t, ...(t !== 'APP' && { groupId: city.groupId }), sizes: before.sizes.map((s) => ({ optionId: s.id, price: null })), addons: [{ optionId: oat.id, price: null }] })) });
 
   console.log('page errors:', errors.length, errors.slice(0, 5));
   ok(!errors.length, 'no page errors');

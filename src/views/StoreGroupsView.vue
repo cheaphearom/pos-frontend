@@ -1,8 +1,9 @@
 <!-- Copyright (c) 2026 Chea Phearom. All rights reserved. Proprietary and confidential: see the LICENSE file. -->
 <script setup lang="ts">
 /**
- * Store groups: prices are set per group (e.g. City stores, Tourist area, Roastery store), never per store. Delivery partner prices: see Delivery partners.
- * Each store is in one group; a product without a group price sells at its normal price.
+ * Store groups (e.g. City stores, Tourist area, Roastery store): each store is in one group, and each group sells at
+ * one price group (Price groups page), never per store. A product without a price there sells at its normal price.
+ * Delivery partner prices: see Delivery partners.
  */
 import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '@/api/client';
@@ -11,13 +12,20 @@ import RadioButton from 'primevue/radiobutton';
 import { nameColor } from '@/utils/colors';
 
 type GStore = { id: string; code: string; name: string; isActive: boolean; groupId: string | null; oldStorePrices: number };
-type Group = { id: string; code: string; name: string; note: string | null; priceCount: number; partnerIds: string[]; stores: GStore[] };
+type Group = { id: string; code: string; name: string; note: string | null; priceCount: number; priceGroup: { id: string; code: string; name: string } | null; partnerIds: string[]; stores: GStore[] };
+type PriceGroup = { id: string; code: string; name: string; kind: 'STORE' | 'APP'; storeGroup: { id: string; name: string } | null };
 type Partner = { id: string; code: string; name: string; isActive: boolean };
 type Diff = { productId: string; sku: string; name: string; store: string; group: string; keep: 'GROUP' | 'STORE' };
 
 const notify = useNotify();
 const groups = ref<Group[]>([]);
 const partners = ref<Partner[]>([]);
+const priceGroups = ref<PriceGroup[]>([]);
+/** The price groups a group can use: its own, and the free ones (BROWN APP never) */
+const pgOptions = computed(() => [
+  { id: null, label: 'None: the normal prices' },
+  ...priceGroups.value.filter((p) => p.kind === 'STORE' && (!p.storeGroup || p.storeGroup.id === form.id)).map((p) => ({ id: p.id, label: `${p.name} (${p.code})` })),
+]);
 /** The partners a group works with, in the partners' order */
 const partnersOf = (g: Group) => partners.value.filter((p) => g.partnerIds?.includes(p.id));
 const ungrouped = ref<GStore[]>([]);
@@ -29,8 +37,9 @@ const oldPriceStores = computed(() => ungrouped.value.filter((s) => s.oldStorePr
 async function load() {
   loading.value = true;
   try {
-    const [r, ps] = await Promise.all([api.get<{ groups: Group[]; ungrouped: GStore[] }>('/store-groups'), api.get<Partner[]>('/delivery-partners')]);
+    const [r, ps, pgs] = await Promise.all([api.get<{ groups: Group[]; ungrouped: GStore[] }>('/store-groups'), api.get<Partner[]>('/delivery-partners'), api.get<PriceGroup[]>('/price-groups').catch(() => [])]);
     partners.value = ps;
+    priceGroups.value = pgs;
     groups.value = r.groups;
     ungrouped.value = r.ungrouped;
   } catch (e) { notify.error(e); } finally { loading.value = false; }
@@ -38,11 +47,11 @@ async function load() {
 
 // ── New / rename a group
 const dlg = ref(false);
-const form = reactive({ id: '', code: '', name: '', note: '', partnerIds: [] as string[] });
+const form = reactive({ id: '', code: '', name: '', note: '', priceGroupId: null as string | null, partnerIds: [] as string[] });
 const saving = ref(false);
 function openGroup(g?: Group) {
   // a new group starts with every active partner (untick the ones it does not use)
-  Object.assign(form, { id: g?.id ?? '', code: g?.code ?? '', name: g?.name ?? '', note: g?.note ?? '', partnerIds: g ? [...g.partnerIds] : partners.value.filter((p) => p.isActive).map((p) => p.id) });
+  Object.assign(form, { id: g?.id ?? '', code: g?.code ?? '', name: g?.name ?? '', note: g?.note ?? '', priceGroupId: g?.priceGroup?.id ?? null, partnerIds: g ? [...g.partnerIds] : partners.value.filter((p) => p.isActive).map((p) => p.id) });
   dlg.value = true;
 }
 async function saveGroup() {
@@ -51,7 +60,10 @@ async function saveGroup() {
   if (form.name.trim().length < 2) return notify.error('Type the group name');
   saving.value = true;
   try {
-    const body = { code, name: form.name.trim(), note: form.note.trim() || null, partnerIds: form.partnerIds };
+    const was = groups.value.find((g) => g.id === form.id)?.priceGroup?.id ?? null;
+    if (form.id && was !== form.priceGroupId && groups.value.find((g) => g.id === form.id)?.stores.length
+      && !confirm(`Change the price group of "${form.name.trim()}"?\n\nIts stores sell at the new price group's prices right away (tills within 5 minutes).`)) return;
+    const body = { code, name: form.name.trim(), note: form.note.trim() || null, priceGroupId: form.priceGroupId, partnerIds: form.partnerIds };
     if (form.id) await api.patch(`/store-groups/${form.id}`, body);
     else await api.post('/store-groups', body);
     notify.success(form.id ? 'Group saved' : 'Group created', body.name);
@@ -61,7 +73,7 @@ async function saveGroup() {
 }
 async function removeGroup(g: Group) {
   const n = g.stores.length;
-  if (!confirm(`Delete the group "${g.name}" and its ${g.priceCount} price(s)?${n ? `\n\n${n} store(s) will sell at the normal prices.` : ''}`)) return;
+  if (!confirm(`Delete the group "${g.name}"?${n ? `\n\n${n} store(s) will sell at the normal prices.` : ''}${g.priceGroup ? `\n\nIts price group ${g.priceGroup.name} stays (free for another group).` : ''}`)) return;
   try {
     await api.del(`/store-groups/${g.id}`);
     notify.success('Group deleted', g.name);
@@ -121,7 +133,7 @@ onMounted(load);
     <div class="page-head">
       <div>
         <h1>Store groups</h1>
-        <div class="sub">Prices are set per group, not per store. Each store is in one group; a product without a group price sells at its normal price.</div>
+        <div class="sub">Each store is in one group, and each group sells at one price group (set the prices on Products, by price group). A product without a price there sells at its normal price.</div>
       </div>
       <div class="actions">
         <Button label="New group" icon="pi pi-plus" data-test="group-new" @click="openGroup()" />
@@ -144,9 +156,9 @@ onMounted(load);
           <span class="g-ico" :style="{ '--c': nameColor(g.name) }"><i class="pi pi-sitemap" /></span>
           <div class="g-title">
             <b class="g-name">{{ g.name }}</b> <span class="g-code" data-test="group-code">{{ g.code }}</span>
-            <div class="small muted">{{ g.stores.length }} store(s) · {{ g.priceCount }} group price(s)<template v-if="g.note"> · {{ g.note }}</template></div>
+            <div class="small muted">{{ g.stores.length }} store(s) · <span data-test="group-price-group"><i class="pi pi-tag" /> {{ g.priceGroup ? `${g.priceGroup.name} (${g.priceCount} price(s))` : 'no price group: normal prices' }}</span><template v-if="g.note"> · {{ g.note }}</template></div>
           </div>
-          <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Edit" v-tooltip.top="'Code, name, note'" data-test="group-edit" @click="openGroup(g)" />
+          <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Edit" v-tooltip.top="'Code, name, price group, note'" data-test="group-edit" @click="openGroup(g)" />
           <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Delete group" v-tooltip.top="'Delete group'" data-test="group-del" @click="removeGroup(g)" />
         </div>
         <div class="chips">
@@ -188,6 +200,10 @@ onMounted(load);
         <div class="field"><label for="g-code">Code *</label><InputText id="g-code" v-model="form.code" maxlength="20" placeholder="e.g. CITY" class="code-in" autofocus @input="form.code = form.code.toUpperCase()" />
           <small class="muted">Short code for the group, shown on reports and price lists.</small></div>
         <div class="field"><label for="g-name">Name *</label><InputText id="g-name" v-model="form.name" maxlength="80" placeholder="e.g. City stores" /></div>
+        <div class="field"><label for="g-pg">Price group</label>
+          <Select input-id="g-pg" v-model="form.priceGroupId" :options="pgOptions" option-label="label" option-value="id" data-test="group-price-group-select" />
+          <span class="hint">The prices its stores sell at. A price group is used by one store group; make new ones on <RouterLink to="/price-groups">Price groups</RouterLink>.</span>
+        </div>
         <div class="field"><label for="g-note">Note</label><InputText id="g-note" v-model="form.note" maxlength="200" placeholder="e.g. Phnom Penh shops" /></div>
         <div class="field">
           <label>Delivery partners</label>
