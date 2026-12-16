@@ -33,11 +33,14 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
 
   const key = await call('POST', '/api-keys', { name: 'E2E BROWN browser', scopes: ['brown:orders'] });
-  const no = 'E2E-UI-' + Date.now().toString(36).toUpperCase();
-  const r = await call('POST', '/brown/orders', {
-    orderNo: no, storeCode: 'PP01', serviceType: 'pickup', total: 0, customer: { name: 'Bopha', phone: '017 222 333' },
+  // checkout first: the POS gives the orderNo and the total the order must send
+  const cart = {
+    storeCode: 'PP01', serviceType: 'pickup', customer: { name: 'Bopha', phone: '017 222 333' },
     items: [{ sku: 'CF-001', quantity: 1, size: 'Medium', options: ['25%'] }],
-  }, key.key);
+  };
+  const q = await call('POST', '/brown/quote', cart, key.key);
+  const no = q.orderNo;
+  const r = await call('POST', '/brown/orders', { ...cart, orderNo: no, total: q.total }, key.key);
   ok(!!r.saleId && r.status === 'received', `order ${no} recorded (queue ${r.queueNo})`);
 
   // barista screen
