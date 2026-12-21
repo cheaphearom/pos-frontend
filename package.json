@@ -15,6 +15,7 @@
     "test:sale-type-prices": "node test/sale-type-prices.e2e.cjs",
     "test:group-partners": "node test/group-partners.e2e.cjs",
     "test:report-tabs": "node test/report-tabs.e2e.cjs",
+    "test:brown-checkouts": "node test/brown-checkouts.e2e.cjs",
     "test:zones": "node test/zones.e2e.cjs",
     "test:generate-users": "node test/generate-users.e2e.cjs",
     "test:nav-search": "node test/nav-search.e2e.cjs",
