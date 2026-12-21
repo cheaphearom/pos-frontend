@@ -89,6 +89,8 @@ Prices: **partner price in the store's group → store group price → normal pr
 
 **BROWN App orders** arrive by themselves (no cashier): on the barista screen they carry a brown "BROWN App #order" chip, and in Sales the BROWN tag with the order number and "BROWN App" as cashier. Moving the ticket on the barista screen tells the BROWN App (preparing, ready, collected). If the customer cancels in the app before the barista starts, the ticket leaves the screen and the sale is voided by itself.
 
+**BROWN checkouts** (Selling → BROWN checkouts): every checkout the BROWN App priced, for the stores you can see. Four counts at the top (checkouts, ordered with the % of finished ones that were ordered, never ordered with their value, open now), then the list: order number, time, store, service, member type and card (last 4 digits only), items, amount to pay and status (Open: can still be ordered, Expired: never ordered, Ordered: with its receipt). Filter by status, dates or order number. Click a row for the lines, discounts and totals BROWN was shown; **Open sale** goes to the receipt. Never-ordered checkouts are kept 30 days.
+
 Held carts keep the partner. The Held list has tabs: All, Dine-in, Takeaway, Delivery partner and App pickup (BROWN App online orders).
 
 No promotions, coupons or member points on partner orders (the partner sets the price): choosing **Delivery** removes

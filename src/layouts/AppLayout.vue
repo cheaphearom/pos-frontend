@@ -79,6 +79,7 @@ const sections: { title: string; items: NavItem[] }[] = [
   ] },
   { title: 'Selling', items: [
     { to: '/sales', label: 'Sales', icon: 'pi pi-receipt' },
+    { to: '/brown-checkouts', label: 'BROWN checkouts', icon: 'pi pi-mobile', keywords: 'brown app checkout quote order abandoned' },
     { to: '/shifts', label: 'Shifts', icon: 'pi pi-clock' },
     { to: '/z-reports', label: 'End of day (Z)', icon: 'pi pi-lock', roles: ['STORE_MANAGER'], keywords: 'z report close day x report' },
     { to: '/kitchen', label: 'Barista screen', icon: 'pi pi-th-large', keywords: 'kitchen queue orders' },
