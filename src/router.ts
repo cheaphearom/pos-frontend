@@ -85,6 +85,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'delivery-partners', component: () => import('./views/PartnersView.vue'), meta: { title: 'Delivery partners', perm: 'pricing' } },
       { path: 'audit', component: () => import('./views/AuditView.vue'), meta: { title: 'Audit log', roles: M } },
       { path: 'integrations', component: () => import('./views/IntegrationsView.vue'), meta: { title: 'Integrations', perm: 'integrations' } },
+      { path: 'integration-log', component: () => import('./views/ApiLogView.vue'), meta: { title: 'API log', roles: ['SUPER_ADMIN'] } },
       { path: 'monitor', component: () => import('./views/MonitorView.vue'), meta: { title: 'System monitor', perm: 'monitor' } },
     ],
   },

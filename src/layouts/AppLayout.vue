@@ -116,6 +116,7 @@ const sections: { title: string; items: NavItem[] }[] = [
     { to: '/delivery-partners', label: 'Delivery partners', icon: 'pi pi-car', perm: 'pricing', keywords: 'grab foodpanda nham24 payouts' },
     { to: '/audit', label: 'Audit log', icon: 'pi pi-shield', roles: ['STORE_MANAGER'], keywords: 'history security' },
     { to: '/integrations', label: 'Integrations', icon: 'pi pi-link', perm: 'integrations', keywords: 'api keys webhooks' },
+    { to: '/integration-log', label: 'API log', icon: 'pi pi-code', roles: ['SUPER_ADMIN'], keywords: 'developer brown request response debug calls' },
     { to: '/monitor', label: 'System monitor', icon: 'pi pi-chart-line', perm: 'monitor', keywords: 'telegram health logs' },
   ] },
 ];
