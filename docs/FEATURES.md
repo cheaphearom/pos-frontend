@@ -533,3 +533,11 @@ time. The four total cards (net sales, transactions, gross profit, refunds) stay
 - **Marketing**: wallet cards, coupons, gift vouchers, promotions, loyalty.
 
 The choice is kept in the address (`/reports?tab=staff`), so a link or a reload opens the same section.
+
+## API log (Administration → API log, super admins only)
+Every BROWN call with its request body and answer, to debug the integration:
+- **IN**: BROWN's server calling the POS with its API key (checkout, orders, order status, member QR).
+- **OUT**: the POS calling BROWN's API (menu sync, store sync), including calls BROWN never answered ("No answer").
+- Filters: direction, success / errors, path, order number, dates. Click a row to see the request and answer as JSON, with Copy buttons.
+- BROWN's sign-in fields (dev_kid, username, user_access_token, data_enc, data_encryption), API keys, PINs and passwords are stored as `***`; card numbers keep their last 4 digits.
+- Kept 30 days. Page address: `/integration-log`.
