@@ -1201,7 +1201,7 @@ const storeSlips = computed<SlipKind[]>(() => {
   if (st.printKitchen) k.push('kitchen');
   return k;
 });
-async function printSale(sale: any, kinds: SlipKind[], tickets?: KTicket[]) {
+async function printSale(sale: any, kinds: SlipKind[], tickets?: KTicket[], again = false) {
   if (!sale || !kinds.length) return;
   printing.value = true;
   slipSale.value = sale;
@@ -1217,7 +1217,15 @@ async function printSale(sale: any, kinds: SlipKind[], tickets?: KTicket[]) {
         if (el) slips.push({ kind, el });
       }
     }
-    await printSlips(slips);
+    const key = saleKey(sale);
+    const r = await printSlips(slips, {
+      storeId: sale.storeId ?? app.currentStoreId,
+      // a reprint is a new job; the first print of a sale prints once even when sent twice
+      key: key ? (again ? `${key}-${Date.now()}` : key) : undefined,
+      cash: (sale.payments ?? []).some((x: any) => x.method === 'CASH'),
+      title: sale.receiptNo ? `Receipt ${sale.receiptNo}` : undefined,
+    });
+    if (r.offline) notify.warn('LOK Print is offline', 'The slip is waiting: it prints when the store\'s print app is back online.');
   } catch (e) {
     notify.error(`Printing failed: ${e instanceof Error ? e.message : String(e)}. The sale is saved; press Print to try again.`);
   } finally {
@@ -1232,7 +1240,7 @@ function printReceipt() {
   const first = slipsPrintedFor.value !== key;
   slipsPrintedFor.value = key;
   // first press (no automatic printing): the store's slips, kitchen tickets included; then only the customer receipt
-  printSale(receipt.value, first && storeSlips.value.length ? storeSlips.value : ['customer']);
+  printSale(receipt.value, first && storeSlips.value.length ? storeSlips.value : ['customer'], undefined, !first);
 }
 
 function nextSale() {
