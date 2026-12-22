@@ -30,7 +30,7 @@ import { printSlips, type Slip } from '@/pos/printing';
 import ManagerApproval from '@/components/ManagerApproval.vue';
 import RegisterReport from '@/components/RegisterReport.vue';
 import { useNotify } from '@/composables/useNotify';
-import { useCatalog, type CatalogItem, type SaleType } from '@/pos/catalog';
+import { useCatalog, type CatalogItem } from '@/pos/catalog';
 import { isNetworkError, online } from '@/pos/network';
 import { PricingError, priceCart, pointsValue } from '@/pos/pricing';
 import { applyPromotions, promosForMember, type PromoRule } from '@shared/promotions';
@@ -112,31 +112,24 @@ function onOptionsChosen(e: { modifiers: ChosenOption[]; quantity: number; note:
 const sameOptions = (a?: ChosenOption[], b?: ChosenOption[]) => (a ?? []).map((x) => x.id).join() === (b ?? []).map((x) => x.id).join();
 
 // ───────────── Delivery partner orders (Grab, foodpanda...) ─────────────
-/** The partners this store takes orders from: turned on, and its store group works with them */
+/** The partners this store takes orders from: turned on, and the store sells on them */
 const activePartners = computed(() => catalog.partners.value.filter((p) => p.isActive && p.available !== false));
 /** The partner does not sell this product in this store's group */
 const notOnPartner = (p: CatalogItem, partnerId = cart.partner?.id) => !!partnerId && !!p.partnerUnlisted?.includes(partnerId);
+/** Online / BROWN App order in the cart: priced with BROWN APP (the server's rule) */
+const appOrder = computed(() => !cart.partner && !!cart.onlineOrderId);
 /**
- * The sale type whose prices the cart uses (the server's rule): app orders (online), dine-in, take-away. None for
- * delivery partner orders (the partner's prices) or in a store without a kitchen (no order type).
- */
-const saleType = computed<SaleType | null>(() => {
-  if (cart.partner) return null;
-  if (cart.onlineOrderId) return 'APP';
-  if (!store.value?.hasKitchen) return null;
-  return (cart.orderType ?? 'TAKEAWAY') === 'DINE_IN' ? 'DINE_IN' : (cart.orderType ?? 'TAKEAWAY') === 'TAKEAWAY' ? 'TAKEAWAY' : null;
-});
-/**
- * The product as this cart sells it. Partner order: the partner's price and size / option prices in this store's
- * group. Otherwise the sale type's (dine-in $2.50, take-away $2.40, app $2.60). Without one: the walk-in price.
+ * The product as this cart sells it (the server's rule). Partner order: DP-P's price and size / option prices (the
+ * same for every partner and store). Online order: BROWN APP's. A product without one, and every other sale: the
+ * store's walk-in price (its price group, ALL-P, normal price).
  */
 function forPartner(p: CatalogItem, partnerId = cart.partner?.id): CatalogItem {
-  const pp = partnerId ? p.partnerPrices?.find((x) => x.partnerId === partnerId) : saleType.value ? p.saleTypePrices?.find((x) => x.saleType === saleType.value) : undefined;
+  const pp = partnerId ? p.partnerPrice : appOrder.value ? p.appPrice : null;
   if (!pp) return p;
   return { ...p, price: pp.price ?? p.price, optionPrices: partnerOptions(p.optionPrices, pp.optionPrices) };
 }
-// dine-in / take-away / app have their own prices: price the cart again when the order type changes
-watch(saleType, (t, was) => { if (t !== was) repriceCart(); });
+// an online order has its own prices: price the cart again when it changes
+watch(appOrder, (t, was) => { if (t !== was) repriceCart(); });
 /** An option's price for the product (its own row, else the option's normal price; kept as it was when not offered) */
 function optionPriceFor(item: CatalogItem, o: ChosenOption) {
   const rows = item.optionPrices ?? [];
@@ -1670,7 +1663,7 @@ async function logout() {
             <span v-else class="tile-ini" aria-hidden="true" :data-ini="initials(localName(p as any))" />
             <span class="name">{{ localName(p as any) }}<i v-if="p.modifierGroupIds?.length" class="pi pi-sliders-h opt-mark" v-tooltip="'Has options'" /></span>
             <span v-if="cart.partner && p.partnerSoldOut" class="price">Not for delivery</span>
-            <span v-else class="price">{{ m(cart.partner || saleType ? forPartner(p).price : p.price) }}</span>
+            <span v-else class="price">{{ m(cart.partner || appOrder ? forPartner(p).price : p.price) }}</span>
             <span class="meta">
               <span class="mono">{{ p.sku }}</span>
               <span v-if="p.trackStock" class="stock" :class="{ neg: Number(p.stock) <= 0, low: Number(p.stock) > 0 && Number(p.stock) <= 5 }">{{ qty(p.stock) }} {{ p.unit }}</span>

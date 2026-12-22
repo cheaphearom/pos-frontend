@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chea Phearom. All rights reserved.
 // Proprietary and confidential: see the LICENSE file.
 // Browser test: delivery partners.
-//  - admin: partners page, store group codes, partner prices on the product screen, bulk by partner
+//  - admin: partners page, store group codes, DP-P (partner) prices on the product screen, bulk on DP-P
 //  - POS: Delivery → partner → order number → partner prices (no promotions, no member) → "Paid by GRAB" → receipt with the order number
 //  - POS: the same order number twice is refused, X report per partner, Find by order number, riders (kitchen screen
 //    and till), sold out for delivery partners
@@ -41,9 +41,14 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   const pp01 = (await call('GET', '/stores')).find((s) => s.code === 'PP01');
   const water = await call('GET', `/products/lookup?code=SKU-0001&storeId=${pp01.id}`);
   await call('PUT', '/products/partner-sold-out', { storeId: pp01.id, productId: water.id, soldOut: false }); // left over from an interrupted run
+  // partner orders use DP-P: give the water a DP-P price (put back at the end)
+  const dpp = (await call('GET', '/price-groups')).find((g) => g.kind === 'PARTNER');
+  const dppPrice = async () => (await call('GET', `/store-groups/products/${water.id}`)).groups.find((g) => g.groupId === dpp.id)?.price ?? null;
+  const dppStart = await dppPrice();
+  await call('PUT', `/store-groups/products/${water.id}`, { groups: [{ groupId: dpp.id, price: Math.round((Number(water.price) + 0.3) * 100) / 100 }] });
   const cat0 = await call('GET', `/products/catalog?storeId=${pp01.id}`);
-  const grabPrice = Number(cat0.products.find((p) => p.id === water.id).partnerPrices.find((x) => x.partnerId === grab.id)?.price);
-  ok(grabPrice > 0 && grabPrice !== Number(water.price), `GRAB sells the water at ${grabPrice} (walk-in ${water.price})`);
+  const grabPrice = Number(cat0.products.find((p) => p.id === water.id).partnerPrice?.price);
+  ok(grabPrice > 0 && grabPrice !== Number(water.price), `GRAB sells the water at the DP-P price ${grabPrice} (walk-in ${water.price})`);
 
   await adm.goto(W + '/delivery-partners'); await adm.waitForTimeout(900);
   ok(await adm.locator('[data-test=partner-card]').count() >= 3, 'Delivery partners page lists the partners');
@@ -53,36 +58,35 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   ok(await adm.locator('[data-test=group-code]').count() >= 2, 'store groups show their code');
   await shot(adm, 'dp-2-group-codes');
 
-  // product screen: partner columns per group; set NHAM24 in PP01's group
-  const group = (await call('GET', '/store-groups')).groups.find((g) => g.stores.some((s) => s.id === pp01.id));
+  // product screen: the DP-P row is the partner price
   await adm.goto(W + '/products'); await adm.waitForTimeout(800);
   await adm.locator('.toolbar input').first().fill('SKU-0001'); await adm.waitForTimeout(900);
   await adm.locator('.p-datatable-tbody tr', { hasText: 'Mineral Water' }).first().locator('td').nth(2).click(); await adm.waitForTimeout(1400);
   await adm.locator('[data-test=sec-prices]').click(); await adm.waitForTimeout(800);
-  const heads = await adm.locator('[data-test=group-prices] th.partner-h').allInnerTexts();
-  ok(['GRAB', 'FOODPANDA', 'NHAM24'].every((c) => heads.includes(c)), `price table has partner columns (${heads.join(', ')})`);
-  const nInput = adm.locator(`#pp-NHAM24-${group.id}`);
+  const dRow = adm.locator('[data-test=group-price-row]', { hasText: 'DP-P' });
+  ok(await dRow.count() === 1 && (await dRow.innerText()).includes('delivery partner orders'), 'price table has the DP-P row (delivery partner orders)');
+  const nInput = dRow.locator('input').first();
   await nInput.fill('0.55'); await nInput.press('Tab');
   await adm.locator('[data-test=group-prices]').scrollIntoViewIfNeeded();
   await shot(adm, 'dp-3-product-partner-prices');
   await adm.locator('[data-test=sec-done]').click(); await adm.waitForTimeout(300);
   await adm.getByRole('button', { name: 'Save', exact: true }).click(); await adm.waitForTimeout(1300);
-  const pp = await call('GET', `/delivery-partners/products/${water.id}`);
-  ok(pp.rows.find((r) => r.partnerId === nham.id && r.groupId === group.id)?.price === 0.55, 'NHAM24 price saved: 0.55');
+  ok(await dppPrice() === 0.55, 'DP-P price saved: 0.55');
+  await call('PUT', `/store-groups/products/${water.id}`, { groups: [{ groupId: dpp.id, price: grabPrice }] });
 
-  // bulk by partner: preview only
+  // bulk on DP-P: preview only
   await adm.goto(W + '/products'); await adm.waitForTimeout(800);
   await adm.locator('.toolbar input').first().fill('SKU-0001'); await adm.waitForTimeout(900);
   await adm.locator('.p-datatable-tbody tr', { hasText: 'Mineral Water' }).first().locator('.p-checkbox').click();
   await adm.locator('[data-test=bulk-open]').click(); await adm.waitForTimeout(800);
-  await adm.locator('[data-test=bulk-scope] .p-togglebutton', { hasText: 'Delivery partner' }).click(); await adm.waitForTimeout(300);
-  await adm.locator('[data-test=bulk-partner]').click(); await adm.locator('.p-select-option', { hasText: 'NHAM24' }).click();
-  await adm.locator('[data-test=bulk-group]').click(); await adm.locator('.p-select-option', { hasText: group.name }).click();
+  await adm.locator('[data-test=bulk-scope] .p-togglebutton', { hasText: 'One price group' }).click(); await adm.waitForTimeout(300);
+  await adm.locator('[data-test=bulk-group]').click(); await adm.locator('.p-select-option', { hasText: 'delivery partners' }).click();
   await adm.getByRole('button', { name: '+/- $' }).click();
   await adm.locator('[data-test=bulk-value] input').fill('0.05');
   await adm.locator('[data-test=bulk-preview]').click(); await adm.waitForTimeout(1000);
   const prev = await adm.locator('[data-test=bulk-table]').innerText();
-  ok(prev.includes('NHAM24') && prev.includes('$0.55') && prev.includes('$0.60'), 'bulk preview for NHAM24: 0.55 → 0.60');
+  const up = '$' + (grabPrice + 0.05).toFixed(2);
+  ok(prev.includes('$' + grabPrice.toFixed(2)) && prev.includes(up), `bulk preview on DP-P: ${grabPrice} → ${up}`);
   await shot(adm, 'dp-4-bulk-partner');
   await adm.keyboard.press('Escape');
 
@@ -252,7 +256,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await call('PUT', '/products/partner-sold-out', { storeId: pp01.id, productId: water.id, soldOut: false });
   await call('PATCH', `/delivery-partners/${grab.id}`, { commissionPercent: b0.commissionPercent });
   if (sale) await call('POST', `/sales/${sale.id}/void`, { reason: 'partner e2e test' });
-  await call('PUT', `/delivery-partners/products/${water.id}`, { rows: [{ partnerId: nham.id, groupId: group.id, price: null }] });
+  await call('PUT', `/store-groups/products/${water.id}`, { groups: [{ groupId: dpp.id, price: dppStart }] });
 
   ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors[0] : ''));
   await browser.close();
