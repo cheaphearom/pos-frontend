@@ -21,9 +21,13 @@ Open **http://localhost:5173/pos** (cashiers go there automatically after login;
   icon while the tab is chosen.
 - **Payment:** cash with quick banknote buttons and change, KHQR, card, bank transfer, e-wallet, or split across several.
   Delivery partner orders are **paid by the partner** (see below).
-- **Receipt:** printed at 80 mm width for thermal printers (choose the printer in the print dialog,
-  or set it as the default printer and enable silent printing in the browser kiosk mode).
-  Printers are set up in the admin (Administration → Printers), not on the till.
+- **Receipt:** in a store with network printers (Administration → Printers, printed by the store's **LOK Print**
+  app), the receipt, cashier copy and kitchen tickets are sent to them after the sale: automatically when the store
+  has **Print automatically after payment** on (Stores → the store), else when the cashier presses **Print**. Each
+  **Print** press prints again. A cash sale opens the cash drawer if the receipt printer is set to. If LOK Print is
+  offline the cashier sees "LOK Print is offline" and the slip prints when it is back. A slip with no network printer
+  for it (e.g. a kitchen ticket with no kitchen printer) and stores without network printers print the old way:
+  QZ Tray, else the browser's print window (80 mm).
 - **Hold / recall** a sale while serving the next customer. The cart survives a page reload.
 - **Shifts:** the POS asks the cashier to open a shift with the opening cash before the first sale.
 - Keys: **F9** pay, **F2** search, **F4** member, **Enter** on an empty search opens payment, **Enter** after a sale starts the next one.

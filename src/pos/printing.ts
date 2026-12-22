@@ -11,6 +11,11 @@
  *
  * Which printer is which is kept on this computer only (each till has its own printers), also the printer of each
  * kitchen station (Bar, Kitchen…) when the store prints kitchen tickets per station.
+ *
+ * Stores with network printers (admin → Printers, printed by the store's LOK Print app) come first: each slip is sent
+ * to the server as a print job (POST /printers/jobs) and LOK Print prints it on the store's printer by IP. A slip
+ * with no network printer for it (e.g. a kitchen ticket in a store with only a receipt printer) still goes the
+ * QZ Tray / browser way.
  */
 import { ref } from 'vue';
 import qz from 'qz-tray';
@@ -82,6 +87,26 @@ export async function printSlipTo(printer: string, el: HTMLElement) {
   await qz.print(config, [{ type: 'pixel', format: 'image', flavor: 'base64', data }]);
 }
 
+// ── Network printers (LOK Print)
+type NetPrinter = { id: string; receipts: boolean; kitchen: boolean; stationIds: string[]; isActive: boolean };
+const netCache = new Map<string, { at: number; list: NetPrinter[] }>();
+/** The store's switched-on network printers (cached 1 minute; none when the list can't be read) */
+export async function networkPrinters(storeId: string): Promise<NetPrinter[]> {
+  const c = netCache.get(storeId);
+  if (c && Date.now() - c.at < 60_000) return c.list;
+  try {
+    const list = (await api.get<NetPrinter[]>('/printers', { storeId })).filter((p) => p.isActive);
+    netCache.set(storeId, { at: Date.now(), list });
+    return list;
+  } catch { return c?.list ?? []; }
+}
+/** Does a network printer take this slip? */
+function netTakes(s: Pick<Slip, 'kind' | 'station'>, list: NetPrinter[]) {
+  if (s.kind !== 'kitchen') return list.some((p) => p.receipts);
+  return list.some((p) => p.kitchen && (!p.stationIds.length || (!!s.station && p.stationIds.includes(s.station))));
+}
+const JOB_KIND = { customer: 'RECEIPT', cashier: 'CASHIER_COPY', kitchen: 'KITCHEN' } as const;
+
 /** `station`: a kitchen ticket for one kitchen station (its printer, else the kitchen printer, else the receipt printer). */
 export interface Slip { kind: 'customer' | 'cashier' | 'kitchen'; el: HTMLElement; station?: string | null }
 
@@ -96,12 +121,41 @@ export function printerFor(s: Pick<Slip, 'kind' | 'station'>, printers: TillPrin
  * With QZ Tray off or no printer chosen, those slips go to the browser's printing instead (default printer).
  * Returns what went where, for a message to the cashier.
  */
-export async function printSlips(slips: Slip[]): Promise<{ direct: number; browser: number }> {
+export interface NetOptions {
+  storeId: string;
+  /** The sale (id / receipt number): the same slip sent twice after a network error prints once */
+  key?: string;
+  /** A cash sale: the receipt printer opens the cash drawer if it is set to */
+  cash?: boolean;
+  title?: string;
+}
+export async function printSlips(slips: Slip[], net?: NetOptions): Promise<{ direct: number; browser: number; network: number; offline: boolean }> {
   const printers = loadPrinters();
   const browser: HTMLElement[] = [];
-  let direct = 0;
-  const on = slips.length && slips.some((s) => printerFor(s, printers)) ? await connectQz() : false;
+  let direct = 0, network = 0, offline = false;
+  // 1. network printers (LOK Print)
+  const list = net?.storeId ? await networkPrinters(net.storeId) : [];
+  const rest: Slip[] = [];
+  const counts: Record<string, number> = {};
   for (const s of slips) {
+    if (!net || !netTakes(s, list)) { rest.push(s); continue; }
+    const n = (counts[s.kind + (s.station ?? '')] = (counts[s.kind + (s.station ?? '')] ?? 0) + 1);
+    const key = net.key ? `${net.key}:${s.kind}:${s.station ?? '-'}:${n}`.replace(/[^A-Za-z0-9:_-]/g, '_').slice(0, 60) : undefined;
+    try {
+      const r = await api.post<{ agentOnline: boolean }>('/printers/jobs', {
+        storeId: net.storeId, kind: JOB_KIND[s.kind], image: await slipImage(s.el), stationId: s.station ?? undefined,
+        openDrawer: s.kind === 'customer' && !!net.cash, clientKey: key, title: net.title,
+      });
+      network++;
+      if (!r.agentOnline) offline = true;
+    } catch (e: any) {
+      if (e?.status === 409) rest.push(s); // no printer for it after all: the old way
+      else throw e;
+    }
+  }
+  // 2. QZ Tray, else the browser
+  const on = rest.length && rest.some((s) => printerFor(s, printers)) ? await connectQz() : false;
+  for (const s of rest) {
     const target = printerFor(s, printers);
     if (on && target) {
       await printSlipTo(target, s.el);
@@ -119,5 +173,5 @@ export async function printSlips(slips: Slip[]): Promise<{ direct: number; brows
     });
     printElement(box);
   }
-  return { direct, browser: browser.length };
+  return { direct, browser: browser.length, network, offline };
 }
