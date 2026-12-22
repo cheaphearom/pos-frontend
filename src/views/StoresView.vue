@@ -21,7 +21,7 @@ const loading = ref(false);
 const storesDlg = ref(false);
 const dialog = ref(false);
 const saving = ref(false);
-const empty = () => ({ id: '', code: '', name: '', externalId: '', address: '', phone: '', currency: 'USD', taxPercent: 10, isActive: true, khqrAccountId: '', khqrMerchantName: '', khqrCity: '', khqrMerchantId: '', khqrBank: '', hasKitchen: false, onlineOrdering: false, printAuto: false, printCustomer: true, printCashierCopy: false, printKitchen: false, kitchenStations: [] as Station[], cashierMaxDiscountPercent: 10, refundNeedsApproval: true, voidNeedsApproval: true, khrOn: true, khrRate: 4100 as number | null, cashOutNeedsApproval: true, copyProductsFrom: null as string | null, partnerIds: null as string[] | null });
+const empty = () => ({ id: '', code: '', name: '', externalId: '', address: '', phone: '', currency: 'USD', taxPercent: 10, isActive: true, khqrAccountId: '', khqrMerchantName: '', khqrCity: '', khqrMerchantId: '', khqrBank: '', hasKitchen: false, onlineOrdering: false, printAuto: false, printCustomer: true, printCashierCopy: false, printKitchen: false, printKitchenOnPay: false, kitchenStations: [] as Station[], cashierMaxDiscountPercent: 10, refundNeedsApproval: true, voidNeedsApproval: true, khrOn: true, khrRate: 4100 as number | null, cashOutNeedsApproval: true, copyProductsFrom: null as string | null, partnerIds: null as string[] | null });
 const form = reactive(empty());
 
 // ── Cards: search and filters
@@ -73,7 +73,7 @@ async function save() {
       currency: form.currency.toUpperCase(), taxRate: Number((form.taxPercent / 100).toFixed(4)),
       khqrAccountId: form.khqrAccountId || null, khqrMerchantName: form.khqrMerchantName || null, khqrCity: form.khqrCity || null,
       khqrMerchantId: form.khqrMerchantId || null, khqrBank: form.khqrBank || null, hasKitchen: !!form.hasKitchen, onlineOrdering: !!form.onlineOrdering,
-      printAuto: !!form.printAuto, printCustomer: !!form.printCustomer, printCashierCopy: !!form.printCashierCopy, printKitchen: !!form.printKitchen,
+      printAuto: !!form.printAuto, printCustomer: !!form.printCustomer, printCashierCopy: !!form.printCashierCopy, printKitchen: !!form.printKitchen, printKitchenOnPay: !!form.printKitchenOnPay,
       kitchenStations: form.kitchenStations.map((st) => ({ id: st.id, name: st.name.trim(), categoryIds: st.categoryIds })),
       cashierMaxDiscountPercent: Number(form.cashierMaxDiscountPercent ?? 0), refundNeedsApproval: !!form.refundNeedsApproval, voidNeedsApproval: !!form.voidNeedsApproval,
       khrRate: form.khrOn && form.khrRate ? Math.round(form.khrRate) : null, cashOutNeedsApproval: !!form.cashOutNeedsApproval,
@@ -283,6 +283,7 @@ onMounted(() => {
           <label class="row"><Checkbox v-model="form.printCashierCopy" binary /> Cashier copy</label>
           <label class="row"><Checkbox v-model="form.printKitchen" binary /> Kitchen ticket (no prices)</label>
         </div>
+        <label v-if="form.printKitchen" class="row" data-test="kitchen-on-pay"><ToggleSwitch v-model="form.printKitchenOnPay" /> Print the kitchen / bar tickets when the cashier presses Pay (before payment), not after the sale</label>
         <div v-if="form.printKitchen" class="stations" data-test="stations">
           <div class="row" style="justify-content: space-between"><b class="small">Kitchen stations</b>
             <Button label="Add station" icon="pi pi-plus" size="small" text data-test="station-add" @click="addStation" /></div>

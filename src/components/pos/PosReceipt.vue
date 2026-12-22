@@ -28,6 +28,7 @@ const changeText = (sale: any) => (Number(sale.changeKhr) ? [Number(sale.changeU
       <div v-if="sale.partner">Delivery · {{ sale.partner.code }}</div>
       <div v-else-if="sale.orderType && sale.orderType !== 'RETAIL'">{{ orderTypeLabel(sale.orderType, sale.tableNo) }}</div>
     </div>
+    <div v-if="sale.orderCode" class="row2"><span>Order ticket</span><b>#{{ sale.orderCode }}</b></div>
     <div class="row2"><span>Receipt</span><b>{{ sale.receiptNo }}</b></div>
     <div class="row2"><span>Date</span><span>{{ dateTime(sale.createdAt) }}</span></div>
     <div class="row2"><span>Cashier</span><span>{{ sale.cashier?.fullName }}</span></div>

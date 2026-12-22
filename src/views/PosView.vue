@@ -80,10 +80,13 @@ interface Cart {
   /** Delivery partner order (Grab, foodpanda...): priced with the partner's prices, paid by the partner */
   partner?: { id: string; code: string; name: string } | null;
   partnerOrderNo?: string;
+  /** What the order tickets already printed on Pay showed (stores that print them before payment): printed again only when the order changes */
+  kitchenSent?: string | null;
+  kitchenSends?: number;
 }
 const CART_KEY = `pos.cart:${app.currentStoreId}`;
 const HELD_KEY = `pos.held:${app.currentStoreId}`;
-const newCart = (): Cart => ({ clientRef: uuid(), startedAt: new Date().toISOString(), lines: [], customer: null, wallet: null, coupon: null, voucher: null, orderType: 'TAKEAWAY', tableNo: '', redeemPoints: 0, discount: 0, discountPercent: 0, note: '', onlineOrderId: null, approval: null, heldAt: null, heldBy: null, partner: null, partnerOrderNo: '' });
+const newCart = (): Cart => ({ clientRef: uuid(), startedAt: new Date().toISOString(), lines: [], customer: null, wallet: null, coupon: null, voucher: null, orderType: 'TAKEAWAY', tableNo: '', redeemPoints: 0, discount: 0, discountPercent: 0, note: '', onlineOrderId: null, approval: null, heldAt: null, heldBy: null, partner: null, partnerOrderNo: '', kitchenSent: null, kitchenSends: 0 });
 // Every key of a cart is listed above with its empty value: Object.assign(cart, newCart()) only resets the keys it lists.
 const readJson = <T,>(k: string, d: T): T => {
   try { return JSON.parse(localStorage.getItem(k) ?? '') ?? d; } catch { return d; }
@@ -1062,6 +1065,33 @@ function openPay() {
     return;
   }
   payment.value = true;
+  sendOrderTickets();
+}
+
+// ───────────── Order tickets on Pay (stores that print them before payment) ─────────────
+const ticketsOnPay = computed(() => !!(store.value as any)?.printKitchen && !!(store.value as any)?.printKitchenOnPay);
+/** A short order code from the cart, on the order tickets and the receipt (the queue number comes with the sale) */
+const orderCode = (ref: string) => ref.replace(/[^0-9a-f]/gi, '').slice(0, 4).toUpperCase();
+const ticketSig = () => JSON.stringify([cart.orderType, cart.tableNo, cart.partner?.id ?? null, cart.partnerOrderNo ?? '', cart.note,
+  cart.lines.map((l) => [l.productId, l.quantity, (l.modifiers ?? []).map((o) => o.id), l.note ?? ''])]);
+/** Prints the kitchen / bar tickets of the cart before payment: once, and again (marked UPDATED) when the order changed */
+async function sendOrderTickets() {
+  if (!ticketsOnPay.value || !cart.lines.length) return;
+  const sig = ticketSig();
+  if (cart.kitchenSent === sig) return;
+  const n = (cart.kitchenSends ?? 0) + 1;
+  const order = {
+    clientRef: `${cart.clientRef}-k${n}`,
+    store: store.value, orderType: cart.orderType, tableNo: cart.tableNo, partner: cart.partner, partnerOrderNo: cart.partnerOrderNo,
+    createdAt: new Date().toISOString(), cashier: { fullName: auth.user?.fullName }, note: cart.note,
+    queueNo: `#${orderCode(cart.clientRef)}`, receiptNo: n > 1 ? 'UPDATED ORDER · not paid yet' : 'Not paid yet',
+    items: cart.lines.map((l) => ({ productId: l.productId, categoryId: l.categoryId, name: l.name, nameKm: l.nameKm, quantity: l.quantity, modifiers: l.modifiers, note: l.note })),
+  };
+  cart.kitchenSent = sig;
+  cart.kitchenSends = n;
+  const tickets = kitchenTicketsFor(order);
+  if (!tickets.length) return;
+  await printSale(order, ['kitchen'], tickets);
 }
 
 async function complete(payments: PayLine[], changeIn: ChangeMode = 'MIXED') {
@@ -1099,6 +1129,8 @@ async function complete(payments: PayLine[], changeIn: ChangeMode = 'MIXED') {
     } else sale = await saveOffline(body, payments);
 
     cart.lines.forEach((l) => catalog.deduct(l.productId, l.quantity));
+    // the short code on the order tickets printed on Pay, so the receipt can be matched to them
+    if (sale && ticketsOnPay.value && cart.kitchenSent) sale.orderCode = orderCode(cart.clientRef);
     receipt.value = sale;
     if (cart.partner && sale?.receiptNo) rememberPartnerOrder(cart.partner.id, cart.partnerOrderNo ?? '', sale.receiptNo);
     showDone(sale);
@@ -1198,7 +1230,7 @@ const storeSlips = computed<SlipKind[]>(() => {
   const k: SlipKind[] = [];
   if (st.printCustomer ?? true) k.push('customer');
   if (st.printCashierCopy) k.push('cashier');
-  if (st.printKitchen) k.push('kitchen');
+  if (st.printKitchen && !st.printKitchenOnPay) k.push('kitchen'); // printed on Pay instead
   return k;
 });
 async function printSale(sale: any, kinds: SlipKind[], tickets?: KTicket[], again = false) {

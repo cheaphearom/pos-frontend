@@ -28,6 +28,11 @@ Open **http://localhost:5173/pos** (cashiers go there automatically after login;
   offline the cashier sees "LOK Print is offline" and the slip prints when it is back. A slip with no network printer
   for it (e.g. a kitchen ticket with no kitchen printer) and stores without network printers print the old way:
   QZ Tray, else the browser's print window (80 mm).
+- **Order tickets on Pay** (Stores → the store → Kitchen ticket → "Print the kitchen / bar tickets when the cashier
+  presses Pay"): pressing **Pay** (or F9) prints each station's ticket (Bar, Kitchen…) before payment, so making
+  starts while the customer pays. The ticket shows a short order code (e.g. #D619) and "Not paid yet". Pressing Pay
+  again prints nothing new unless the order changed; then the whole order prints again marked "UPDATED ORDER".
+  After payment only the receipt (and cashier copy) prints, with "Order ticket #D619" to match the ticket.
 - **Hold / recall** a sale while serving the next customer. The cart survives a page reload.
 - **Shifts:** the POS asks the cashier to open a shift with the opening cash before the first sale.
 - Keys: **F9** pay, **F2** search, **F4** member, **Enter** on an empty search opens payment, **Enter** after a sale starts the next one.
