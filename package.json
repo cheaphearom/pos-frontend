@@ -29,7 +29,8 @@
     "test:item-points": "node test/item-points.e2e.cjs",
     "test:brown-member-link": "node test/brown-member-link.e2e.cjs",
     "test:api-log": "node test/api-log.e2e.cjs",
-    "test:network-print": "node test/network-print.e2e.cjs"
+    "test:network-print": "node test/network-print.e2e.cjs",
+    "test:kitchen-on-pay": "node test/kitchen-on-pay.e2e.cjs"
   },
   "dependencies": {
     "@primeuix/themes": "^1.2.1",
