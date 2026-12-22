@@ -6,6 +6,7 @@ import { api } from '@/api/client';
 import type { Category, Store } from '@/api/types';
 import { useNotify } from '@/composables/useNotify';
 import { useApp } from '@/stores/app';
+import { useAuth } from '@/stores/auth';
 import { nameColor } from '@/utils/colors';
 import BrownStoresSync from '@/components/BrownStoresSync.vue';
 
@@ -20,7 +21,7 @@ const loading = ref(false);
 const storesDlg = ref(false);
 const dialog = ref(false);
 const saving = ref(false);
-const empty = () => ({ id: '', code: '', name: '', externalId: '', address: '', phone: '', currency: 'USD', taxPercent: 10, isActive: true, khqrAccountId: '', khqrMerchantName: '', khqrCity: '', khqrMerchantId: '', khqrBank: '', hasKitchen: false, onlineOrdering: false, printAuto: false, printCustomer: true, printCashierCopy: false, printKitchen: false, kitchenStations: [] as Station[], cashierMaxDiscountPercent: 10, refundNeedsApproval: true, voidNeedsApproval: true, khrOn: true, khrRate: 4100 as number | null, cashOutNeedsApproval: true, copyProductsFrom: null as string | null });
+const empty = () => ({ id: '', code: '', name: '', externalId: '', address: '', phone: '', currency: 'USD', taxPercent: 10, isActive: true, khqrAccountId: '', khqrMerchantName: '', khqrCity: '', khqrMerchantId: '', khqrBank: '', hasKitchen: false, onlineOrdering: false, printAuto: false, printCustomer: true, printCashierCopy: false, printKitchen: false, kitchenStations: [] as Station[], cashierMaxDiscountPercent: 10, refundNeedsApproval: true, voidNeedsApproval: true, khrOn: true, khrRate: 4100 as number | null, cashOutNeedsApproval: true, copyProductsFrom: null as string | null, partnerIds: null as string[] | null });
 const form = reactive(empty());
 
 // ── Cards: search and filters
@@ -36,14 +37,23 @@ const counts = computed(() => ({
   all: rows.value.length, active: rows.value.filter((r) => r.isActive).length, inactive: rows.value.filter((r) => !r.isActive).length,
   unlinked: rows.value.filter((r) => r.isActive && !r.externalId).length,
 }));
+/** Delivery partners: each store picks the ones it sells on (their orders use the DP-P prices) */
+type Partner = { id: string; code: string; name: string; isActive: boolean };
+const partners = ref<Partner[]>([]);
+const auth = useAuth();
+/** Head office chooses a store's partners (super admins, admins allowed "stores") */
+const canPartners = computed(() => auth.role === 'SUPER_ADMIN' || (auth.role === 'ADMIN' && auth.has('stores')));
+const partnersOf = (r: Store) => partners.value.filter((p) => ((r as any).partnerIds ?? []).includes(p.id));
 const taxText = (r: Store) => (Number(r.taxRate) * 100).toFixed(2).replace(/\.?0+$/, '') + '%';
 
 async function load() {
   loading.value = true;
-  try { rows.value = await api.get('/stores', { includeInactive: true }); } catch (e) { notify.error(e); } finally { loading.value = false; }
+  try {
+    [rows.value, partners.value] = await Promise.all([api.get<Store[]>('/stores', { includeInactive: true }), api.get<Partner[]>('/delivery-partners').catch(() => [])]);
+  } catch (e) { notify.error(e); } finally { loading.value = false; }
 }
 function open(s?: Store) {
-  Object.assign(form, s ? { ...empty(), ...Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v ?? ''])), taxPercent: Number(s.taxRate) * 100, cashierMaxDiscountPercent: Number((s as any).cashierMaxDiscountPercent ?? 10), refundNeedsApproval: (s as any).refundNeedsApproval !== false, voidNeedsApproval: (s as any).voidNeedsApproval !== false, khrOn: !!(s as any).khrRate, khrRate: (s as any).khrRate || 4100, cashOutNeedsApproval: (s as any).cashOutNeedsApproval !== false, kitchenStations: JSON.parse(JSON.stringify((s as any).kitchenStations ?? [])) } : empty());
+  Object.assign(form, s ? { ...empty(), ...Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v ?? ''])), taxPercent: Number(s.taxRate) * 100, cashierMaxDiscountPercent: Number((s as any).cashierMaxDiscountPercent ?? 10), refundNeedsApproval: (s as any).refundNeedsApproval !== false, voidNeedsApproval: (s as any).voidNeedsApproval !== false, khrOn: !!(s as any).khrRate, khrRate: (s as any).khrRate || 4100, cashOutNeedsApproval: (s as any).cashOutNeedsApproval !== false, kitchenStations: JSON.parse(JSON.stringify((s as any).kitchenStations ?? [])), partnerIds: [...((s as any).partnerIds ?? [])] } : { ...empty(), partnerIds: partners.value.filter((p) => p.isActive).map((p) => p.id) });
   dialog.value = true;
 }
 function addStation() {
@@ -67,6 +77,7 @@ async function save() {
       kitchenStations: form.kitchenStations.map((st) => ({ id: st.id, name: st.name.trim(), categoryIds: st.categoryIds })),
       cashierMaxDiscountPercent: Number(form.cashierMaxDiscountPercent ?? 0), refundNeedsApproval: !!form.refundNeedsApproval, voidNeedsApproval: !!form.voidNeedsApproval,
       khrRate: form.khrOn && form.khrRate ? Math.round(form.khrRate) : null, cashOutNeedsApproval: !!form.cashOutNeedsApproval,
+      ...(canPartners.value && form.partnerIds && { partnerIds: form.partnerIds }),
     };
     if (form.id) await api.patch(`/stores/${form.id}`, { ...body, isActive: form.isActive });
     else await api.post('/stores', { ...body, copyProductsFrom: form.copyProductsFrom || undefined });
@@ -224,6 +235,7 @@ onMounted(() => {
         <div class="feats">
           <span class="f"><i class="pi pi-percentage" /> Tax {{ taxText(r) }}</span>
           <span class="f">{{ r.currency }}</span>
+          <span v-if="partnersOf(r).length" class="f" data-test="store-partners"><i class="pi pi-truck" /> {{ partnersOf(r).map((p) => p.code).join(', ') }}</span>
           <span v-if="(r as any).khrRate" class="f">៛ {{ Number((r as any).khrRate).toLocaleString() }}</span>
           <span v-if="(r as any).khqrAccountId" class="f on"><i class="pi pi-qrcode" /> KHQR</span>
           <span v-if="(r as any).hasKitchen" class="f on"><i class="pi pi-th-large" /> Café</span>
@@ -285,6 +297,16 @@ onMounted(() => {
           </template>
         </div>
         <span class="hint">Each till chooses its receipt and kitchen printers on the POS (Printers). Without QZ Tray on the till, slips use the browser's printing.</span>
+        <template v-if="canPartners">
+        <h3 style="margin: 8px 0 0">Delivery partners</h3>
+        <div v-if="partners.length && form.partnerIds" class="pchecks" data-test="store-partner-checks">
+          <label v-for="p in partners" :key="p.id" class="pcheck" :class="{ on: form.partnerIds.includes(p.id) }">
+            <Checkbox v-model="form.partnerIds" :value="p.id" :input-id="`sp-${p.code}`" />
+            <span><b>{{ p.code }}</b> {{ p.name }}<span v-if="!p.isActive" class="muted small"> · off</span></span>
+          </label>
+        </div>
+        <span class="hint">{{ partners.length ? 'The store takes orders only from the ticked partners, at the DP-P prices (Price groups). None ticked: no delivery orders.' : 'No delivery partners yet: add them on the Delivery partners page.' }}</span>
+        </template>
         <h3 style="margin: 8px 0 0">Riel cash (USD / KHR)</h3>
         <div class="form-2">
           <label class="row" style="align-self: center"><ToggleSwitch v-model="form.khrOn" /> Take cash in riel and give change in riel</label>
@@ -436,4 +458,7 @@ onMounted(() => {
 .brown { display: inline-flex; align-items: center; gap: 6px; font-size: .82rem; font-weight: 600; color: var(--warn); }
 .brown.ok { color: var(--good); }
 @media (prefers-reduced-motion: reduce) { .st-card, .st-card:hover { transition: none; transform: none; } }
+.pchecks { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
+.pcheck { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+.pcheck.on { border-color: var(--p-primary-color); background: color-mix(in srgb, var(--p-primary-color) 6%, var(--surface)); }
 </style>

@@ -83,8 +83,8 @@ Orders that come in through a delivery app are rung up at the POS like a sale, a
    list it as "Paid by partner", outside the expected cash. A partner order cannot be split.
 4. The receipt and the kitchen ticket show the partner and the order number. The sale is saved as a **Delivery** order.
 
-Prices: **partner price in the store's group → store group price → normal price**. They are set on the product screen
-(see *Prices* below). Partner orders work offline too: the partner list and prices are in the POS's saved catalogue.
+Prices: **DP-P (the delivery partner price group, the same for every partner and store) → the store's walk-in
+price**. DP-P is set on the product screen like any price group (see *Prices* below). Partner orders work offline too: the partner list and prices are in the POS's saved catalogue.
 **BROWN member QR on the customer display**: the cashier taps **BROWN App** under the member area. The customer display shows a "Scan with BROWN App" QR with a 2-minute countdown (on the welcome screen too); the customer scans it in the BROWN app, BROWN's server tells the POS who they are, and within 2 seconds the member is on the sale with their member type, points and wallet money ("BROWN member … · 75 points · wallet $12.00 · STAFF"). A member BROWN had not sent before is created by the scan. Each code works once; Cancel stops it. With the customer display off, the till shows the QR itself. Customers shows a BROWN tag on members who came from the BROWN app.
 
 **BROWN App orders** arrive by themselves (no cashier): on the barista screen they carry a brown "BROWN App #order" chip, and in Sales the BROWN tag with the order number and "BROWN App" as cashier. Moving the ticket on the barista screen tells the BROWN App (preparing, ready, collected). If the customer cancels in the app before the barista starts, the ticket leaves the screen and the sale is voided by itself.
@@ -98,13 +98,13 @@ a member, coupon or points already on the cart, and **Add member** / **F4** are 
 same rule. Manual discounts follow the usual cashier limits.
 
 **Which partners and which products.**
-- Each store group has its own delivery partners (**Store groups** page: the "Delivery partners" line on each group,
-  **Change** to tick them). A till only offers its group's partners; a group with none ticked has no **Delivery**
-  button. A store without a group offers every partner.
-- A product can be **not sold** on a partner in a group: untick ☑ next to the partner's price in the product window,
-  or tick products on the Products list and use **Delivery partner** (one group, or every group of that partner). On
-  that partner's orders the product is hidden from the grid and refused if scanned; walk-in and the other partners
-  still sell it, and its partner prices are kept. Switching a cart that holds it to that partner is refused until it
+- Each store picks the delivery partners it sells on (**Stores** page → a store → **Delivery partners**, super
+  admins and admins allowed "stores"). The store cards show them. A till only offers its store's partners; a store
+  with none ticked has no **Delivery** button. A new store starts with every active partner (or those of the store it
+  copies); a new partner starts on every active store.
+- A product can be **not sold** on a partner in a store group: tick products on the Products list and use
+  **Delivery partner** (one group, or every group with a store on that partner). On that partner's orders the product
+  is hidden from the grid and refused if scanned; walk-in and the other partners still sell it. Switching a cart that holds it to that partner is refused until it
   is removed. This is the permanent menu setting; **Delivery sold out** stays the quick switch for today.
 
 **At the till (delivery partners).**
@@ -135,7 +135,7 @@ Turn on **Café mode** for a store (Stores page). Then:
 - **Drink options** (Catalogue → Drink options): groups like *Size* (Small / Medium +0.50 / Large +1.00),
   *Sugar* (0–100%), *Ice*, *Milk* (Oat +0.60), *Extras* (up to 3). Each group is required or optional, choose-one or
   choose-several, with a default. Each group has a **type**, and the page shows them in three sections:
-  - **Size**: the drink's size (only one size group); its prices are set per store group and partner.
+  - **Size**: the drink's size (only one size group); its prices are set per price group.
   - **Modifier · no price**: how the drink is made (sugar, ice). It has no price box and never changes the price.
   - **Add-on · extra charge**: extras the customer pays for (milk, extra shot, syrup).
 
@@ -377,7 +377,7 @@ names fading in; search results fade in as you type. Everything stays still when
 | Shifts | Open and close a cash drawer shift, see expected vs counted cash | everyone |
 | Customers | Members, points balance, purchase and points history, adjust points; member type, Type column and filter, Import member types (Excel or CSV) | everyone (adjust, type, import: managers) |
 | Member types | STAFF, GSTAFF, ISI, GISI and your own types: add, rename, switch off, delete when unused; members per type | super admin, admins with marketing |
-| Products | Catalogue with the price in the selected store, margin and stock; prices by store group and delivery partner; bulk and scheduled price changes | everyone (edit: super admin; prices: also admins with the pricing permission) |
+| Products | Catalogue with the price in the selected store, margin and stock; prices by price group; bulk and scheduled price changes | everyone (edit: super admin; prices: also admins with the pricing permission) |
 | Categories | Category tree, tab icons (icon + selected icon) | super admin |
 | Inventory | Stock levels, low-stock filter, receive goods, adjust stock, reorder level, stock history (the store's price is shown, set by its store group) | managers |
 | Transfers | Send stock to another store, receive or cancel | managers |
@@ -385,8 +385,8 @@ names fading in; search results fade in as you type. Everything stays still when
 | Stores | Branches, tax rate, currency. **Sync stores** reads BROWN's store list (dev_kid, username, data_encryption, action), previews each outlet as New / Changed / Same / Problem, and creates or updates the ticked ones: idoutlet = BROWN id, bc_outlet_no = code, zone_id N = Zone N, status 3 = open. **Sync all menus** syncs every linked store's menu | super admin |
 | Zones | Stores grouped by area (zone name, member stores, the zone's managers) | super admin, admins with the stores permission |
 | Printers | Network receipt and kitchen printers per store by IP: port, paper 58/80 mm, receipts / kitchen stations, cash drawer, copies, on/off. Each store card shows its LOK Print app (online / offline, Connect with a 6-digit code, Unlink); each printer shows Reachable / the error and last print, with Test print; the list button shows the store's print jobs with Print again | store managers (their stores), admins |
-| Price groups | Price lists: one per store group, plus BROWN APP for app orders | super admin, admins with the pricing permission |
-| Store groups | Stores that share one price list (code, name, price group, member stores) | super admin, admins with the pricing permission |
+| Price groups | Price lists: walk-in ones store groups select (shared), ALL-P, DP-P (delivery partners), BROWN APP (app orders) | super admin, admins with the pricing permission |
+| Store groups | Stores that sell at the same price group (code, name, the price group it selects, member stores) | super admin, admins with the pricing permission |
 | Delivery partners | Grab, foodpanda… (code, name, on/off, order, commission %), balance due per partner, payouts | super admin, admins with the pricing permission |
 | Integrations | API keys and webhooks with delivery log, test and retry. A key with `brown:orders` lets the BROWN App send its paid orders (see the backend README, BROWN App orders); webhook `order.status` tells BROWN when an order is preparing, ready or collected | super admin |
 
@@ -409,8 +409,7 @@ on top:
 
 | Card | Popup | Saved |
 |---|---|---|
-| Prices by store group & delivery partner | the group / partner / size price table; the card shows "changed" until saved | with the product's **Save** (press **Done** to go back) |
-| Price by sale type | dine-in and take-away prices per group, BROWN APP prices, with add-ons (existing products only) | its own **Save** in the popup |
+| Prices by price group | the price group / size price table (walk-in price groups, ALL-P, DP-P, BROWN APP); the card shows "changed" until saved | with the product's **Save** (press **Done** to go back) |
 | Drink options | which option sets (size, sugar, milk…) the drink offers | with the product's **Save** |
 | Photo | upload, replace or remove the photo | with the product's **Save** |
 
@@ -418,27 +417,28 @@ Ingredients show no cards.
 
 ### Prices
 
-Prices are not set per store. Each product has a **normal price**, and the product screen's price table has:
+Prices are only set on **price groups**: never per store, store group or delivery partner. Each product has a
+**normal price**, and the product screen's price table has one row per price group (for products with sizes, one
+column per size):
 
-- one row per **price group** (e.g. `ROASTERY PARK`): the price in every store of the store group that uses it, plus
-  **BROWN APP**: the price of every BROWN App / online order in every store (empty = the store's price). Empty =
-  normal price. A store without a group, or in a group with no price group, sells at the normal prices.
-- one column per **delivery partner** in each group: the price of that partner's orders. Empty = the group's price.
-- for products with sizes, one row per size.
+- **walk-in price groups** (e.g. `AIRPORT-P`): the price in every store whose store group selects it. Several store
+  groups can select the same one (Store groups page). Empty = ALL-P's price.
+- **ALL-P** (All stores): stores whose store group selects no price group (or with no store group), and every product
+  missing in the selected price group. Empty = the normal price.
+- **DP-P** (Delivery partners): every delivery partner order, the same for every partner, in every store that sells
+  on the partner. Empty = the store's walk-in price.
+- **BROWN APP**: every BROWN App / online order in every store. Empty = the store's walk-in price.
 
-**Price by sale type** (below the table, once the product is saved): for each store group, the price for **Dine-in** and
-**Take-away**, plus one **BROWN APP** column for every store, with each size and add-on (e.g. dine-in $2.50,
-take-away $2.40, app $2.60; oat milk +0.60 in the shop, +0.80 in the app). An empty box = the walk-in price, shown in grey. Sugar, ice and other modifiers
-have no row: they are always free. At the POS the cart uses the price of the order type and is priced again when the
-cashier switches between Takeaway and Dine-in; BROWN App and online orders use the BROWN APP price; delivery partner orders keep the
-partner's price. A store without a kitchen has no order type and sells at the walk-in price.
+There are no separate Dine-in / Take-away prices: both sell at the walk-in price.
 
-**Change prices** (select products → bulk) raises or lowers prices by % or $, or sets them, for the normal price, one
-price group, or one delivery partner in a store group, now or at a set time (**Scheduled price changes**).
-**Price groups** (Pricing → Price groups) lists the price lists: code, name, the store group using it (one store
-group each), and how many prices it has. Create one, give it to a store group (or pick it on the Store groups page),
-rename it or delete it (its stores go back to normal prices). BROWN APP is always there and cannot be deleted.
-When a store joins a group with different prices, the Store groups page shows them and lets you keep the store's prices.
+**Change prices** (select products → bulk) raises or lowers prices by % or $, or sets them, for all price groups (and
+the normal price) or one price group (choose DP-P for delivery partner prices), now or at a set time (**Scheduled
+price changes**).
+**Price groups** (Pricing → Price groups) lists the price lists: code, name, the store groups selecting it and their
+stores, and how many prices it has. Create, rename or delete walk-in price groups (deleting one sends its store
+groups to ALL-P). ALL-P, DP-P and BROWN APP are always there and cannot be deleted.
+**Store groups**: each group selects its price group (None = ALL-P). When a store joins a group, the page lists the
+products whose price changes in that store; the store takes the group's prices.
 
 ### Zones
 

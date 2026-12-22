@@ -2,7 +2,7 @@
 <script setup lang="ts">
 /**
  * Delivery partners (Grab, foodpanda, Nham24...): the cashier enters their orders at the POS with the partner's
- * order number. Each partner can have its own prices per store group (set on the product screen).
+ * order number. Partner orders use the DP-P price group (Price groups); each store picks its partners (Stores).
  * Settlement with head office: each partner keeps a commission (% of what it pays, incl. tax) and pays the rest;
  * one balance per partner, all stores together. Payouts are recorded here (amount, date, reference).
  */
@@ -12,7 +12,7 @@ import { useNotify } from '@/composables/useNotify';
 import { nameColor } from '@/utils/colors';
 import { businessDay, date, money } from '@/utils/format';
 
-type Partner = { id: string; code: string; name: string; isActive: boolean; sortOrder: number; sales: number; prices: number; unlisted: number; groups: { id: string; code: string; name: string }[] };
+type Partner = { id: string; code: string; name: string; isActive: boolean; sortOrder: number; sales: number; unlisted: number; stores: { id: string; code: string; name: string }[] };
 type Balance = {
   partnerId: string; commissionPercent: number; orders: number; owed: number; commission: number; netDue: number;
   paid: number; balance: number; payouts: number; lastPaidOn: string | null;
@@ -21,7 +21,7 @@ type Payout = { id: string; amount: number; paidOn: string; reference: string | 
 
 const notify = useNotify();
 const partners = ref<Partner[]>([]);
-const allGroups = ref<{ id: string; code: string; name: string }[]>([]);
+const allStores = ref<{ id: string; code: string; name: string }[]>([]);
 const balances = ref<Record<string, Balance>>({});
 const loading = ref(false);
 const bal = (p: Partner) => balances.value[p.id];
@@ -30,18 +30,18 @@ const totalDue = computed(() => Object.values(balances.value).reduce((s, b) => s
 async function load() {
   loading.value = true;
   try {
-    const [list, b, sg] = await Promise.all([api.get<Partner[]>('/delivery-partners'), api.get<Balance[]>('/delivery-partners/balances'), api.get<{ groups: { id: string; code: string; name: string }[] }>('/store-groups')]);
+    const [list, b, st] = await Promise.all([api.get<Partner[]>('/delivery-partners'), api.get<Balance[]>('/delivery-partners/balances'), api.get<{ id: string; code: string; name: string; isActive: boolean }[]>('/stores')]);
     partners.value = list;
-    allGroups.value = sg.groups;
+    allStores.value = st.filter((x) => x.isActive);
     balances.value = Object.fromEntries(b.map((x) => [x.partnerId, x]));
   } catch (e) { notify.error(e); } finally { loading.value = false; }
 }
 
 const dlg = ref(false);
-const form = reactive({ id: '', code: '', name: '', sortOrder: 0, commissionPercent: 0 as number | null, groupIds: [] as string[] });
+const form = reactive({ id: '', code: '', name: '', sortOrder: 0, commissionPercent: 0 as number | null, storeIds: [] as string[] });
 const saving = ref(false);
 function open(p?: Partner) {
-  Object.assign(form, { id: p?.id ?? '', code: p?.code ?? '', name: p?.name ?? '', sortOrder: p?.sortOrder ?? partners.value.length, commissionPercent: p ? bal(p)?.commissionPercent ?? 0 : 0, groupIds: allGroups.value.map((g) => g.id) });
+  Object.assign(form, { id: p?.id ?? '', code: p?.code ?? '', name: p?.name ?? '', sortOrder: p?.sortOrder ?? partners.value.length, commissionPercent: p ? bal(p)?.commissionPercent ?? 0 : 0, storeIds: allStores.value.map((g) => g.id) });
   dlg.value = true;
 }
 async function save() {
@@ -53,7 +53,7 @@ async function save() {
   try {
     const body = { code, name: form.name.trim(), sortOrder: form.sortOrder || 0, commissionPercent: form.commissionPercent || 0 };
     if (form.id) await api.patch(`/delivery-partners/${form.id}`, body);
-    else await api.post('/delivery-partners', { ...body, groupIds: form.groupIds });
+    else await api.post('/delivery-partners', { ...body, storeIds: form.storeIds });
     notify.success(form.id ? 'Partner saved' : 'Partner added',
       before !== undefined && before !== body.commissionPercent ? `${code}: new orders use ${body.commissionPercent}% commission; orders already made keep ${before}%` : `${code} · ${body.name}`);
     dlg.value = false;
@@ -69,7 +69,7 @@ async function toggle(p: Partner) {
 }
 async function remove(p: Partner) {
   if (p.sales) return notify.error(`${p.code} has ${p.sales} order(s): turn it off instead`);
-  if (!confirm(`Delete ${p.code} "${p.name}" and its ${p.prices} price(s)?`)) return;
+  if (!confirm(`Delete ${p.code} "${p.name}"?`)) return;
   try {
     await api.del(`/delivery-partners/${p.id}`);
     notify.success('Partner deleted', p.code);
@@ -120,14 +120,14 @@ onMounted(load);
       <div>
         <h1>Delivery partners</h1>
         <div class="sub">Grab, foodpanda… The cashier picks the partner and types its order number at the POS; the partner pays and settles later.
-          Set each partner's prices per store group on the product screen.</div>
+          Partner orders use the DP-P prices (Price groups); each store picks the partners it sells on (Stores).</div>
       </div>
       <div class="actions"><Button label="New partner" icon="pi pi-plus" data-test="partner-new" @click="open()" /></div>
     </div>
 
     <div v-if="!partners.length && !loading" class="card empty">
       <i class="pi pi-car" />
-      <div><b>No delivery partners yet.</b> Add one (e.g. GRAB · Grab), then set its prices on the product screen.</div>
+      <div><b>No delivery partners yet.</b> Add one (e.g. GRAB · Grab); its orders use the DP-P prices.</div>
     </div>
 
     <div v-else-if="Object.keys(balances).length" class="card due mt" data-test="partners-due">
@@ -142,17 +142,18 @@ onMounted(load);
           <span class="ico" :style="{ '--c': nameColor(p.code) }"><i class="pi pi-car" /></span>
           <div class="title">
             <div><span class="code">{{ p.code }}</span> <b>{{ p.name }}</b> <Tag v-if="!p.isActive" value="Off" severity="secondary" /></div>
-            <div class="small muted">{{ p.prices }} partner price(s) · {{ p.sales }} order(s)<span v-if="bal(p)"> · commission {{ bal(p).commissionPercent }}%</span></div>
+            <div class="small muted">{{ p.sales }} order(s)<span v-if="bal(p)"> · commission {{ bal(p).commissionPercent }}%</span></div>
           </div>
           <ToggleSwitch :model-value="p.isActive" :aria-label="`${p.code} on`" v-tooltip.top="p.isActive ? 'On: cashiers can pick it' : 'Off'" data-test="partner-on" @update:model-value="toggle(p)" />
           <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Edit" v-tooltip.top="'Code, name, commission, order'" data-test="partner-edit" @click="open(p)" />
           <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Delete" :disabled="p.sales > 0" v-tooltip.top="p.sales ? 'Has orders: turn it off instead' : 'Delete'" @click="remove(p)" />
         </div>
         <div class="where" data-test="partner-groups">
-          <span class="small muted"><i class="pi pi-sitemap" /> Store groups:</span>
-          <span v-for="g in p.groups" :key="g.id" class="gtag" v-tooltip.top="g.name">{{ g.code }}</span>
-          <span v-if="!p.groups.length" class="gtag none">None: no store takes its orders</span>
-          <RouterLink to="/store-groups" class="small">Change</RouterLink>
+          <span class="small muted"><i class="pi pi-shop" /> Stores:</span>
+          <span v-for="g in p.stores.slice(0, 12)" :key="g.id" class="gtag" v-tooltip.top="g.name">{{ g.code }}</span>
+          <span v-if="p.stores.length > 12" class="gtag">+{{ p.stores.length - 12 }}</span>
+          <span v-if="!p.stores.length" class="gtag none">None: no store takes its orders</span>
+          <RouterLink to="/stores" class="small">Change</RouterLink>
           <RouterLink v-if="p.unlisted" :to="{ path: '/products', query: { notOn: p.id } }" class="small" data-test="partner-unlisted">· not sold: {{ p.unlisted }} (product × group)</RouterLink>
         </div>
         <div v-if="bal(p)" class="settle" data-test="partner-balance">
@@ -176,12 +177,12 @@ onMounted(load);
           <InputNumber input-id="p-comm" v-model="form.commissionPercent" :min="0" :max="100" :max-fraction-digits="2" suffix=" %" data-test="partner-commission" />
           <small class="muted">The partner keeps this % of what it pays for each order (total incl. tax). A change applies to new orders only.</small>
         </div>
-        <div v-if="!form.id && allGroups.length" class="field">
-          <label>Store groups</label>
-          <div class="gchecks" data-test="partner-group-checks">
-            <label v-for="g in allGroups" :key="g.id" class="row small"><Checkbox v-model="form.groupIds" :value="g.id" /> <b>{{ g.code }}</b> {{ g.name }}</label>
+        <div v-if="!form.id && allStores.length" class="field">
+          <label>Stores</label>
+          <div class="gchecks" data-test="partner-store-checks">
+            <label v-for="g in allStores" :key="g.id" class="row small"><Checkbox v-model="form.storeIds" :value="g.id" /> <b>{{ g.code }}</b> {{ g.name }}</label>
           </div>
-          <small class="muted">The stores of the ticked groups take its orders. Change it later on the Store groups page.</small>
+          <small class="muted">The ticked stores take its orders. Change it later on the Stores page.</small>
         </div>
         <div class="field"><label for="p-order">Order on the POS</label><InputNumber input-id="p-order" v-model="form.sortOrder" :min="0" :max="9999" show-buttons /></div>
         <div class="row" style="justify-content: flex-end">
