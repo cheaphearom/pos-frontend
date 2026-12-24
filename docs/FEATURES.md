@@ -382,7 +382,7 @@ names fading in; search results fade in as you type. Everything stays still when
 |---|---|---|
 | Dashboard | Today vs yesterday, 30-day sales chart, top products, low stock, my shift | everyone (charts: managers) |
 | Reports | Sales by day/week/month/store, profit, top products, payment methods, cashiers, delivery partners, loyalty, stock value, CSV export | managers |
-| Sales | Search receipts, filter by delivery partner, view and print a receipt, refund items, void a sale from today | everyone (cashiers refund / void with a manager PIN) |
+| Sales | Search receipts, filter by delivery partner, view and print a receipt, refund items, void a sale from today. **Export Excel**: every sale matching the filters (at most 10,000) as Summary (per day and store, by payment method), Sales and Items sheets | everyone (cashiers refund / void with a manager PIN) |
 | Shifts | Open and close a cash drawer shift, see expected vs counted cash | everyone |
 | Customers | Members, points balance, purchase and points history, adjust points; member type, Type column and filter, Import member types (Excel or CSV) | everyone (adjust, type, import: managers) |
 | Member types | STAFF, GSTAFF, ISI, GISI and your own types: add, rename, switch off, delete when unused; members per type | super admin, admins with marketing |

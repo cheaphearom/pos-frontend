@@ -16,6 +16,7 @@ import { useAuth } from '@/stores/auth';
 import { dateTime, humanize, money, orderTypeLabel, qty } from '@/utils/format';
 import { optionsText } from '@/utils/modifiers';
 import { formatKhr } from '@shared/cash';
+import { downloadXlsx } from '@/utils/xlsx';
 
 const app = useApp();
 const auth = useAuth();
@@ -119,6 +120,59 @@ function doRefund() {
   });
 }
 
+// ── Excel export: every sale matching the filters (at most 10,000), three sheets
+const exporting = ref(false);
+type ExSale = { receiptNo: string; offlineNo: string | null; date: string; time: string; storeCode: string; storeName: string; cashier: string | null; channel: string; partnerOrderNo: string | null;
+  orderType: string; table: string | null; queueNo: string | null; member: string | null; memberCode: string | null; memberPhone: string | null; items: number; subtotal: number; discount: number;
+  coupon: string | null; couponDiscount: number; pointsDiscount: number; tax: number; total: number; amountDue: number; refunded: number; net: number; payments: Record<string, number>; status: string };
+type ExItem = { receiptNo: string; date: string; storeCode: string; status: string; sku: string; name: string; options: string; quantity: number; unitPrice: number; discount: number;
+  promotion: string | null; promoDiscount: number; tax: number; lineTotal: number; refundedQty: number; paidWithPoints: number };
+const channelLabel = (c: string) => (c === 'POS' ? 'Till' : c === 'BROWN' ? 'BROWN App' : c === 'ONLINE' ? 'Online' : c);
+async function exportExcel() {
+  exporting.value = true;
+  try {
+    const q = Object.fromEntries(Object.entries(list.filters).filter(([, v]) => v !== null && v !== '' && v !== false && v !== undefined));
+    const r = await api.get<{ count: number; sales: ExSale[]; items: ExItem[] }>('/sales/export', q);
+    if (!r.count) return notify.warn('No sales to export', 'Change the filters and try again');
+    const methods = [...new Set(r.sales.flatMap((s) => Object.keys(s.payments)))].sort();
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    // Summary: per day and store; voided sales are counted but not in the money
+    const sum = new Map<string, any>();
+    for (const s of r.sales) {
+      const k = `${s.date}|${s.storeCode}`;
+      const x = sum.get(k) ?? sum.set(k, { date: s.date, store: s.storeCode, storeName: s.storeName, sales: 0, voided: 0, gross: 0, discount: 0, tax: 0, total: 0, points: 0, refunded: 0, net: 0, ...Object.fromEntries(methods.map((m) => [`pay_${m}`, 0])) }).get(k);
+      if (s.status === 'VOIDED') { x.voided++; continue; }
+      x.sales++; x.gross += s.subtotal; x.discount += s.discount; x.tax += s.tax; x.total += s.total; x.points += s.pointsDiscount; x.refunded += s.refunded; x.net += s.net;
+      for (const [m, a] of Object.entries(s.payments)) x[`pay_${m}`] += a;
+    }
+    const summary = [...sum.values()].map((x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, typeof v === 'number' && !['sales', 'voided'].includes(k) ? r2(v) : v])));
+    const money = (key: string, label: string) => ({ key, label, width: 12 });
+    downloadXlsx(`sales-${list.filters.from ?? 'all'}${list.filters.to && list.filters.to !== list.filters.from ? `-to-${list.filters.to}` : ''}.xlsx`, [
+      { name: 'Summary', columns: [
+        { key: 'date', label: 'Date', width: 12 }, { key: 'store', label: 'Store', width: 10 }, { key: 'storeName', label: 'Store name' }, { key: 'sales', label: 'Sales', width: 8 }, { key: 'voided', label: 'Voided', width: 8 },
+        money('gross', 'Gross'), money('discount', 'Discount'), money('tax', 'Tax'), money('total', 'Total'), money('points', 'Paid with points'), money('refunded', 'Refunded'), money('net', 'Net'),
+        ...methods.map((m) => money(`pay_${m}`, humanize(m))),
+      ], rows: summary },
+      { name: 'Sales', columns: [
+        { key: 'receiptNo', label: 'Receipt', width: 18 }, { key: 'offlineNo', label: 'Offline no.' }, { key: 'date', label: 'Date', width: 12 }, { key: 'time', label: 'Time', width: 10 },
+        { key: 'storeCode', label: 'Store', width: 10 }, { key: 'cashier', label: 'Cashier' }, { key: 'channel', label: 'Channel' }, { key: 'partnerOrderNo', label: 'Partner order no.' },
+        { key: 'orderType', label: 'Order type' }, { key: 'table', label: 'Table', width: 8 }, { key: 'queueNo', label: 'Queue no.', width: 10 },
+        { key: 'member', label: 'Member' }, { key: 'memberCode', label: 'Member code' }, { key: 'memberPhone', label: 'Member phone' }, { key: 'items', label: 'Items', width: 8 },
+        money('subtotal', 'Subtotal'), money('discount', 'Discount'), { key: 'coupon', label: 'Coupon' }, money('couponDiscount', 'Coupon discount'), money('tax', 'Tax'), money('total', 'Total'),
+        money('pointsDiscount', 'Paid with points'), money('amountDue', 'Amount due'), money('refunded', 'Refunded'), money('net', 'Net'),
+        ...methods.map((m) => money(`pay_${m}`, `Paid ${humanize(m)}`)), { key: 'status', label: 'Status' },
+      ], rows: r.sales.map((s) => ({ ...s, channel: channelLabel(s.channel), orderType: humanize(s.orderType), status: humanize(s.status), ...Object.fromEntries(Object.entries(s.payments).map(([m, a]) => [`pay_${m}`, a])) })) },
+      { name: 'Items', columns: [
+        { key: 'receiptNo', label: 'Receipt', width: 18 }, { key: 'date', label: 'Date', width: 12 }, { key: 'storeCode', label: 'Store', width: 10 }, { key: 'sku', label: 'SKU' }, { key: 'name', label: 'Product' },
+        { key: 'options', label: 'Size / options' }, { key: 'quantity', label: 'Qty', width: 8 }, money('unitPrice', 'Unit price'), money('discount', 'Discount'), { key: 'promotion', label: 'Promotion' },
+        money('promoDiscount', 'Promotion discount'), money('tax', 'Tax'), money('lineTotal', 'Line total'), { key: 'refundedQty', label: 'Refunded qty', width: 12 },
+        { key: 'paidWithPoints', label: 'Points used', width: 12 }, { key: 'status', label: 'Sale status' },
+      ], rows: r.items.map((i) => ({ ...i, status: humanize(i.status), refundedQty: i.refundedQty || null, paidWithPoints: i.paidWithPoints || null })) },
+    ]);
+    notify.success('Excel downloaded', `${r.count} sales, ${r.items.length} lines`);
+  } catch (e) { notify.error(e); } finally { exporting.value = false; }
+}
+
 onMounted(() => {
   list.load();
   if (route.query.receipt) open(route.query.receipt as string);
@@ -129,6 +183,9 @@ onMounted(() => {
   <div class="page">
     <div class="page-head">
       <div><h1>Sales</h1><div class="sub">Receipts in {{ app.currentStore?.name }}</div></div>
+      <div class="actions">
+        <Button label="Export Excel" icon="pi pi-file-excel" severity="secondary" outlined :loading="exporting" :disabled="!list.total.value" data-test="sales-export" v-tooltip.bottom="'Every sale matching the filters (at most 10,000): Summary, Sales and Items sheets'" @click="exportExcel" />
+      </div>
     </div>
     <div class="card">
       <div class="toolbar">
