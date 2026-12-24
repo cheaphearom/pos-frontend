@@ -1,7 +1,7 @@
 <!-- Copyright (c) 2026 Chea Phearom. All rights reserved. Proprietary and confidential: see the LICENSE file. -->
 <script setup lang="ts">
 import QRCode from 'qrcode';
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '@/api/client';
 import type { Category, Store } from '@/api/types';
 import { useNotify } from '@/composables/useNotify';
@@ -86,99 +86,8 @@ async function save() {
     await Promise.all([load(), app.loadStores()]);
   } catch (e) { notify.error(e); } finally { saving.value = false; }
 }
-// ── Sync the menu from the BROWN system
-interface SyncResult { store: string; items: number; categoriesCreated: number; productsCreated: number; productsUpdated: number; addedToStore: number; storePrices: number; optionsUpdated?: number }
-interface SyncAllRow { store: string; name: string; ok: boolean; items?: number; productsCreated?: number; productsUpdated?: number; optionsUpdated?: number; error?: string }
-interface SyncAllJob { id: string; running: boolean; total: number; done: number; stopped: string | null; results: SyncAllRow[] }
-// BROWN details (address, dev_kid, username, group ids, token) are kept in this page's memory only, never in the browser's storage.
-// Remove what older versions saved.
+// BROWN details are never kept in the browser's storage: remove what older versions saved
 try { for (const k of ['pos.brown.apiUrl', 'pos.brown.username', 'pos.brown.groupIds', 'pos.brown.devKid']) localStorage.removeItem(k); } catch { /* private window */ }
-const syncDlg = ref(false);
-const syncing = ref(false);
-const syncStore = ref<Store | null>(null);
-const syncResult = ref<SyncResult | null>(null);
-const syncError = ref('');
-const sync = reactive({ mode: 'api' as 'api' | 'paste', brownStoreId: '', apiUrl: '', username: '', groupIds: '', devKid: '', accessToken: '', dataEncryption: '', pasted: '' });
-const defaultUrl = ref('');
-/** The flat API_V16 bodies need the BROWN username; the Client_API ones do not */
-const isAppApi = computed(() => /_menu_listing/i.test(sync.apiUrl) && !/client_api/i.test(sync.apiUrl));
-/** "Sync all stores": every active store with a BROWN store id, in the background */
-const syncAll = ref(false);
-const allJob = ref<SyncAllJob | null>(null);
-let allTimer: ReturnType<typeof setInterval> | undefined;
-const allOk = computed(() => allJob.value?.results.filter((r) => r.ok).length ?? 0);
-const allFailed = computed(() => allJob.value?.results.filter((r) => !r.ok) ?? []);
-function openSyncAll() {
-  syncAll.value = true;
-  syncStore.value = null;
-  Object.assign(sync, { mode: 'api', dataEncryption: '', pasted: '' });
-  syncResult.value = null;
-  syncError.value = '';
-  syncDlg.value = true;
-  if (!defaultUrl.value) api.get<{ menuUrl: string }>('/stores/brown-sync/settings').then((r) => (defaultUrl.value = r.menuUrl)).catch(() => {});
-}
-function followAll(job: SyncAllJob) {
-  allJob.value = job;
-  clearInterval(allTimer);
-  if (!job.running) return;
-  allTimer = setInterval(async () => {
-    try {
-      const j = await api.get<SyncAllJob>(`/stores/brown-sync-all/${job.id}`);
-      allJob.value = j;
-      if (!j.running) {
-        clearInterval(allTimer);
-        notify.success('All stores synced', `${j.results.filter((r) => r.ok).length} of ${j.total} stores`);
-        load();
-      }
-    } catch (e: any) {
-      clearInterval(allTimer);
-      syncError.value = e?.message ?? String(e);
-    }
-  }, 1000);
-}
-onBeforeUnmount(() => clearInterval(allTimer));
-const syncModes = [{ label: 'From the BROWN API', value: 'api' }, { label: 'Paste a response', value: 'paste' }];
-function openSync(s: Store) {
-  syncAll.value = false;
-  syncStore.value = s;
-  sync.mode = 'api';
-  Object.assign(sync, { brownStoreId: s.externalId ?? '', accessToken: sync.accessToken, dataEncryption: '', pasted: '' });
-  syncResult.value = null;
-  syncError.value = '';
-  syncDlg.value = true;
-  if (!defaultUrl.value) api.get<{ menuUrl: string }>('/stores/brown-sync/settings').then((r) => (defaultUrl.value = r.menuUrl)).catch(() => {});
-}
-async function runSync() {
-  if (!syncStore.value && !syncAll.value) return;
-  syncError.value = '';
-  syncResult.value = null;
-  if (syncAll.value) {
-    syncing.value = true;
-    try {
-      followAll(await api.post<SyncAllJob>('/stores/brown-sync-all', {
-        apiUrl: sync.apiUrl.trim() || undefined, username: isAppApi.value ? sync.username.trim() : undefined, groupIds: sync.groupIds.trim() || undefined,
-        devKid: sync.devKid.trim(), accessToken: sync.accessToken.trim(), dataEncryption: sync.dataEncryption.trim() || undefined,
-      }));
-    } catch (e: any) {
-      syncError.value = e?.message ?? String(e);
-    } finally { syncing.value = false; }
-    return;
-  }
-  let body: Record<string, unknown> = { brownStoreId: sync.brownStoreId.trim() || undefined };
-  if (sync.mode === 'paste') {
-    try { body.response = JSON.parse(sync.pasted); } catch { syncError.value = 'That is not the whole response: it must start with { and end with } (copy it again from Postman).'; return; }
-  } else {
-    body = { ...body, apiUrl: sync.apiUrl.trim() || undefined, username: isAppApi.value ? sync.username.trim() : undefined, groupIds: sync.groupIds.trim() || undefined, devKid: sync.devKid.trim(), accessToken: sync.accessToken.trim(), dataEncryption: sync.dataEncryption.trim() || undefined };
-  }
-  syncing.value = true;
-  try {
-    syncResult.value = await api.post<SyncResult>(`/stores/${syncStore.value!.id}/brown-sync`, body);
-    notify.success('Menu synced', `${syncResult.value.store}: ${syncResult.value.items} items`);
-    await load();
-  } catch (e: any) {
-    syncError.value = e?.message ?? String(e);
-  } finally { syncing.value = false; }
-}
 
 // ── Table QR codes (printable)
 const origin = window.location.origin;
@@ -212,7 +121,6 @@ onMounted(() => {
       <div><h1>Stores</h1><div class="sub"><b>{{ counts.active }}</b> active stores<template v-if="counts.inactive"> · {{ counts.inactive }} inactive</template> · <b>{{ counts.active - counts.unlinked }}</b> linked to BROWN</div></div>
       <div class="actions">
         <Button label="Sync stores" icon="pi pi-building" outlined data-test="sync-stores" @click="storesDlg = true" />
-        <Button :label="allJob?.running ? `Syncing ${allJob.done} of ${allJob.total}…` : 'Sync all menus'" icon="pi pi-sync" outlined :loading="allJob?.running" @click="openSyncAll" />
         <Button label="New store" icon="pi pi-plus" @click="open()" />
       </div>
     </div>
@@ -245,7 +153,6 @@ onMounted(() => {
         <footer>
           <span v-if="r.externalId" class="brown ok" v-tooltip.top="`BROWN store id ${r.externalId}`"><i class="pi pi-link" /> BROWN <span class="mono">…{{ r.externalId.slice(-6) }}</span></span>
           <span v-else class="brown"><i class="pi pi-exclamation-circle" /> Not linked to BROWN</span>
-          <Button label="Sync" icon="pi pi-sync" size="small" outlined @click.stop="openSync(r)" />
         </footer>
       </article>
     </div>
@@ -257,7 +164,7 @@ onMounted(() => {
           <div class="field"><label>Name *</label><InputText v-model="form.name" required /></div>
         </div>
         <div class="field"><label>Address</label><InputText v-model="form.address" /></div>
-        <div class="field"><label>BROWN store id</label><InputText v-model="form.externalId" maxlength="50" placeholder="e.g. 820161780837506397" /><span class="hint">This store's id in the BROWN system (idoutlet), used to sync its menu</span></div>
+        <div class="field"><label>BROWN store id</label><InputText v-model="form.externalId" maxlength="50" placeholder="e.g. 820161780837506397" /><span class="hint">This store's id in the BROWN system (idoutlet), used by BROWN App orders and the store sync</span></div>
         <div class="form-2">
           <div class="field"><label>Phone</label><InputText v-model="form.phone" /></div>
           <div class="field"><label>Currency</label><InputText v-model="form.currency" maxlength="3" /></div>
@@ -338,63 +245,6 @@ onMounted(() => {
 
     <BrownStoresSync v-model:visible="storesDlg" @synced="load" />
 
-    <Dialog v-model:visible="syncDlg" :header="syncAll ? 'Sync BROWN menu · all stores' : `Sync BROWN menu · ${syncStore?.code ?? ''}`" modal :style="{ width: '560px' }" :breakpoints="{ '720px': '95vw' }">
-      <form class="form" @submit.prevent="runSync">
-        <div v-if="syncAll" class="small muted">Every active store with a BROWN store id ({{ rows.filter((r) => r.isActive && r.externalId).length }} stores), one after the other. Items with the same SKU are updated, new items are created, and each store gets its own prices, sizes and options. A store that fails does not stop the others.</div>
-        <div v-else class="small muted">{{ syncStore?.name }}: items with the same SKU are updated (name, picture, category), new items are created, and every item is sold in this store at the BROWN price, with its sizes and options.</div>
-        <SelectButton v-if="!syncAll" v-model="sync.mode" :options="syncModes" option-label="label" option-value="value" :allow-empty="false" />
-        <div v-if="!syncAll" class="field"><label>BROWN store id {{ sync.mode === 'api' ? '*' : '' }}</label><InputText v-model="sync.brownStoreId" :required="sync.mode === 'api'" maxlength="50" placeholder="e.g. 820161780837506397" /><span class="hint">Saved on the store for next time</span></div>
-        <template v-if="sync.mode === 'api'">
-          <div class="field">
-            <label>API URL <span class="hint">(optional)</span></label>
-            <InputText v-model="sync.apiUrl" type="url" autocomplete="off" class="mono small" :placeholder="defaultUrl ? `Default: ${defaultUrl}` : 'Leave empty for the default address'" />
-            <span class="hint">Leave empty for the default. The POS server calls this address, so the server must be able to reach it. Not saved: type it each time.</span>
-          </div>
-          <div class="field">
-            <label>BROWN group ids <span class="hint">(optional)</span></label>
-            <InputText v-model="sync.groupIds" autocomplete="off" class="mono small" placeholder="Empty = all groups" />
-            <span class="hint">Sent as group_id. To sync only some groups, list their ids with commas, e.g. 420160070859702031 (Beverages). Not saved: type it each time.</span>
-          </div>
-          <div v-if="isAppApi" class="field"><label>Username</label><InputText v-model="sync.username" autocomplete="off" /><span class="hint">The BROWN app username used for the access token</span></div>
-          <div class="field"><label>dev_kid *</label><InputText v-model="sync.devKid" required inputmode="numeric" autocomplete="off" /></div>
-          <div class="field"><label>Access token *</label><Textarea v-model="sync.accessToken" required rows="3" auto-resize spellcheck="false" autocomplete="off" class="mono small" /><span class="hint">user_access_token from the BROWN guest login. It is not saved.</span></div>
-          <div class="field"><label>data_encryption <span class="hint">(optional)</span></label><InputText v-model="sync.dataEncryption" autocomplete="off" class="mono small" placeholder="Leave empty: calculated for you every month" /></div>
-        </template>
-        <div v-else class="field">
-          <label>Menu response *</label>
-          <Textarea v-model="sync.pasted" required rows="8" spellcheck="false" class="mono small" placeholder='Paste the whole Postman response: { "code": 100, "name": "ITEM MENU ...", "result": { "groups": [ ... ] } }' />
-          <span class="hint">Use this when the POS server cannot reach the BROWN API</span>
-        </div>
-        <Message v-if="syncError" severity="error" :closable="false">{{ syncError }}</Message>
-        <Message v-if="syncResult" severity="success" :closable="false">
-          <b>{{ syncResult.items }} items</b> in the {{ syncResult.store }} menu:
-          {{ syncResult.productsCreated }} new, {{ syncResult.productsUpdated }} updated,
-          {{ syncResult.addedToStore }} added to this store, {{ syncResult.categoriesCreated }} new categories,
-          {{ syncResult.storePrices }} with this store's own price<template v-if="syncResult.optionsUpdated != null">, {{ syncResult.optionsUpdated }} with new sizes or options</template>.
-        </Message>
-        <div v-if="syncAll && allJob" class="all-progress">
-          <div class="row" style="justify-content: space-between">
-            <b>{{ allJob.running ? `Syncing ${allJob.done} of ${allJob.total} stores…` : `Done: ${allOk} of ${allJob.total} stores synced` }}</b>
-            <span v-if="allFailed.length" class="bad">{{ allFailed.length }} failed</span>
-          </div>
-          <div class="bar"><span :style="{ width: `${allJob.total ? (allJob.done / allJob.total) * 100 : 0}%` }" /></div>
-          <Message v-if="allJob.stopped" severity="warn" :closable="false">{{ allJob.stopped }}</Message>
-          <div class="all-list">
-            <div v-for="r in [...allJob.results].reverse()" :key="r.store" class="all-row" :class="{ bad: !r.ok }">
-              <i :class="r.ok ? 'pi pi-check' : 'pi pi-times'" />
-              <b class="mono">{{ r.store }}</b>
-              <span v-if="r.ok" class="muted">{{ r.items }} items · {{ r.productsCreated }} new · {{ r.productsUpdated }} updated · {{ r.optionsUpdated }} with new sizes/options</span>
-              <span v-else>{{ r.error }}</span>
-            </div>
-          </div>
-        </div>
-        <div class="row" style="justify-content: flex-end">
-          <Button label="Close" text @click="syncDlg = false" />
-          <Button type="submit" :label="syncAll ? 'Sync all menus' : 'Sync'" icon="pi pi-sync" :loading="syncing || !!(syncAll && allJob?.running)" />
-        </div>
-      </form>
-    </Dialog>
-
     <Dialog v-model:visible="qrDlg" header="Table QR codes" modal :style="{ width: '900px' }" :breakpoints="{ '940px': '98vw' }">
       <div class="row" style="margin-bottom: 12px">
         <span>Tables</span><InputNumber v-model="qrTables" :min="1" :max="100" :input-style="{ width: '80px' }" @update:model-value="makeQr" />
@@ -414,15 +264,6 @@ onMounted(() => {
 </template>
 
 <style>
-.all-progress { display: grid; gap: 8px; }
-.all-progress .bar { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; }
-.all-progress .bar span { display: block; height: 100%; background: var(--p-primary-color); transition: width .3s; }
-.all-progress .bad { color: var(--bad); }
-.all-list { max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
-.all-row { display: grid; grid-template-columns: 18px 56px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 6px 10px; font-size: 13px; border-top: 1px solid var(--border); }
-.all-row:first-child { border-top: 0; }
-.all-row .pi-check { color: var(--good, #16a34a); }
-.all-row.bad .pi-times, .all-row.bad span { color: var(--bad); }
 .qr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
 .qr-card { border: 1px dashed var(--border); border-radius: 12px; padding: 12px; text-align: center; display: grid; gap: 6px; justify-items: center; break-inside: avoid; }
 .qr-card img { width: 160px; height: 160px; }

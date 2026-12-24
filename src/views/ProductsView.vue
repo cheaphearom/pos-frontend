@@ -10,8 +10,11 @@ import { useRoute } from 'vue-router';
 import { useApp } from '@/stores/app';
 import { useAuth } from '@/stores/auth';
 import PriceHistoryDialog from '@/components/PriceHistoryDialog.vue';
+import BrownMenuSync from '@/components/BrownMenuSync.vue';
 import { money, qty } from '@/utils/format';
 import { categoryColor, initials } from '@/utils/colors';
+/** Sync from BROWN: a pasted menu response into one price group */
+const brownDlg = ref(false);
 
 const auth = useAuth();
 const app = useApp();
@@ -466,6 +469,7 @@ onMounted(async () => {
         <Button v-if="auth.has('pricing') && schedules.length" :label="pendingSchedules ? `Scheduled prices (${pendingSchedules})` : 'Scheduled prices'" icon="pi pi-calendar-clock" severity="secondary" text data-test="sched-open" @click="loadSchedules(); schedDlg = true" />
         <Button v-if="auth.has('pricing') && selected.length && allPartners.length" :label="`Delivery partner (${selected.length})`" icon="pi pi-truck" severity="secondary" data-test="items-open" @click="openItems" />
         <Button v-if="auth.has('pricing') && selected.length" :label="`Change prices (${selected.length})`" icon="pi pi-percentage" severity="secondary" data-test="bulk-open" @click="openBulk" />
+        <Button v-if="auth.isAdmin" label="Sync from BROWN" icon="pi pi-sync" severity="secondary" outlined data-test="brown-sync-open" @click="brownDlg = true" />
         <Button v-if="auth.has('products')" label="New product" icon="pi pi-plus" @click="openNew()" />
       </div>
     </div>
@@ -796,6 +800,7 @@ onMounted(async () => {
           </div>
       <template #footer><span class="small muted foot-note">Saved with the product's Save.</span><Button label="Done" icon="pi pi-check" data-test="sec-done" @click="sec = null" /></template>
     </Dialog>
+    <BrownMenuSync v-if="auth.isAdmin" v-model:visible="brownDlg" @synced="list.load()" />
   </div>
 </template>
 
