@@ -39,7 +39,10 @@ const PNG = (r) => Buffer.from(r ? 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ
   const menu = { code: '100', result: { groups: [{ group_id: '1', group_name: group, categories: [{ category_id: '2', category_name: cat, items: [
     { item_id: sku, item_name: bun, price: '2', detail: { id_menu: sku, prices: [{ price: '2', get_point: '30', spend_point: '30', fcode: '1', default_size: '1' }], modifiers: [], addons: [] } },
   ] }] }] } };
-  const sync = await api('POST', `/stores/${pp01.id}/brown-sync`, { response: menu });
+  // into the price group PP01 sells at (its store group's, else ALL-P)
+  const sg = (await api('GET', '/store-groups')).groups.find((x) => x.stores.some((st) => st.id === pp01.id));
+  const pgId = sg?.priceGroup?.id ?? (await api('GET', '/price-groups')).find((x) => x.kind === 'ALL').id;
+  const sync = await api('POST', '/products/brown-sync', { priceGroupId: pgId, response: menu });
   ok(sync?.items === 1 && sync.pointsUpdated === 1, `menu synced with points (${JSON.stringify(sync).slice(0, 80)})`);
   const cats = await api('GET', '/categories');
   const g = cats.find((c) => c.name === group && !c.parentId);
