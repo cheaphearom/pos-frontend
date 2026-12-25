@@ -71,12 +71,15 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   ok((await one.count()) === 1 && /3\.00[\s\S]*3\.40/.test(await one.first().innerText()), `the change shows $3.00 -> $3.40 (${(await one.first().innerText()).replace(/\s+/g, ' ')})`);
   await p.keyboard.press('Escape');
 
-  // 4b. upload a BROWN items response bigger than the server's 2 MB limit (the price lists are not sent)
+  // 4b. upload a BROWN items response bigger than the server's 2 MB limit (only the fields the sync reads are sent)
   const C = `E2EMS-${run}-C`;
-  const priceRow = { priceListCode: 'SPL0001', sourceType: 'Customer_x0020_Price_x0020_Group', sourceNo: 'DP', description: 'x'.repeat(400), unitPrice: 9.9, startingDate: '2026-12-16', endingDate: '0001-01-01' };
-  const itemsJson = JSON.stringify({ '@odata.count': 1, value: [
-    { number: C, displayName: `Sync Noodle ${run}-Small`, itemCategoryCode: 'FOOD', blocked: false, unitRedeem: 83, unitPrice: 5.300000000000001, itemPrices: Array.from({ length: 4500 }, () => priceRow),
+  const priceRow = { priceListCode: 'SPL0001', sourceType: 'Customer_x0020_Price_x0020_Group', sourceNo: 'ALL', description: 'x'.repeat(400), unitPrice: 9.9, unitPriceInclVAT: 9.9, startingDate: '2024-01-01', endingDate: '2024-12-31' }; // expired
+  const current = { ...priceRow, unitPrice: 5.300000000000001, unitPriceInclVAT: 5.300000000000001, startingDate: '2025-01-01', endingDate: '0001-01-01' };
+  const itemsJson = JSON.stringify({ '@odata.count': 2, value: [
+    { number: C, displayName: `Sync Noodle ${run}-Small`, itemCategoryCode: 'FOOD', blocked: false, unitRedeem: 83, unitPrice: 1, itemPrices: [...Array.from({ length: 4500 }, () => priceRow), current],
       itemModifiers: [{ itemSubModifiers: [{ description: 'Extra', infocodeSubCodes: [{ description: 'Extra French Fried', triggerCode: 'IR-00311', totalAmount: 1 }] }] }] },
+    // no price in this price group: not sold there
+    { number: `${C}-X`, displayName: `Not Here ${run}-Small`, itemCategoryCode: 'FOOD', unitRedeem: 10, unitPrice: 2, itemPrices: [], itemModifiers: [] },
   ] });
   ok(itemsJson.length > 2_000_000, `the test file is over 2 MB (${(itemsJson.length / 1e6).toFixed(1)} MB)`);
   await p.click('[data-test=brown-sync-open]');
@@ -88,7 +91,8 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await p.click('[data-test=bm-preview]');
   await p.waitForSelector('[data-test=bm-review]', { timeout: 15000 }).catch(() => {});
   const review = (await p.locator('[data-test=bm-review]').count()) ? await p.locator('[data-test=bm-review]').innerText() : await p.locator('[data-test=bm-form]').innerText();
-  ok(review.includes(C) && /5\.30/.test(review), `the items preview shows the new product at $5.30 (${review.replace(/\s+/g, ' ').slice(0, 120)})`);
+  ok(review.includes(C) && /5\.30/.test(review), `the items preview shows the new product at $5.30, its itemPrices unitPriceInclVAT (${review.replace(/\s+/g, ' ').slice(0, 120)})`);
+  ok(/Not sold in .*1.*items skipped/.test(review.replace(/\s+/g, ' ')) && !review.includes(`${C}-X`), 'the item with no itemPrices is shown as skipped, not as a new product');
   if (OUT) await p.screenshot({ path: OUT + 'brown-items-preview.png' });
   await p.keyboard.press('Escape');
 

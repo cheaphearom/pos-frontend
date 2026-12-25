@@ -17,6 +17,8 @@ interface Result {
   pricesChanged: number; pricesSame: number;
   stores: { code: string; name: string }[]; addedToStores: number;
   optionsUpdated: number; pointsUpdated: number;
+  /** Items response: items with no itemPrices row (not sold in this price group), and the ones removed from it */
+  notSold?: number; removed?: { sku: string; name: string }[]; unlistedFromStores?: number;
   newProducts: { sku: string; name: string; price: number }[];
   priceChanges: { sku: string; name: string; old: number | null; new: number }[];
 }
@@ -41,7 +43,7 @@ const busy = ref(false);
 const error = ref('');
 const preview = ref<Result | null>(null);
 const done = ref<Result | null>(null);
-const tab = ref<'prices' | 'new'>('prices');
+const tab = ref<'prices' | 'new' | 'removed'>('prices');
 const picked = computed(() => groups.value.find((g) => g.id === f.priceGroupId) ?? null);
 const groupOptions = computed(() => groups.value.map((g) => ({ ...g, label: `${g.code} · ${g.name}`, note: KIND_NOTE[g.kind] })));
 
@@ -59,7 +61,9 @@ function trimItems(r: any) {
   const pick = (o: any, keys: string[]) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
   return {
     value: (r.value as any[]).map((it) => ({
-      ...pick(it, ['number', 'displayName', 'displayName2', 'itemCategoryCode', 'blocked', 'unitPrice', 'unitRedeem']),
+      ...pick(it, ['number', 'displayName', 'displayName2', 'itemCategoryCode', 'blocked', 'unitPrice', 'unitRedeem', 'lastModifiedDateTime']),
+      // the price in this price group (unitPriceInclVAT of the row in effect); none = not sold in it
+      itemPrices: (Array.isArray(it?.itemPrices) ? it.itemPrices : []).map((r: any) => pick(r, ['startingDate', 'endingDate', 'unitPriceInclVAT', 'unitPrice'])),
       itemModifiers: (Array.isArray(it?.itemModifiers) ? it.itemModifiers : []).map((m: any) => ({
         itemSubModifiers: (Array.isArray(m?.itemSubModifiers) ? m.itemSubModifiers : []).map((g: any) => ({
           ...pick(g, ['description', 'infocodePrompt']),
@@ -69,7 +73,7 @@ function trimItems(r: any) {
     })),
   };
 }
-const isItems = (r: any) => Array.isArray(r?.value) && r.value.some((x: any) => x && typeof x === 'object' && 'number' in x && 'unitPrice' in x);
+const isItems = (r: any) => Array.isArray(r?.value) && r.value.some((x: any) => x && typeof x === 'object' && 'number' in x && ('itemPrices' in x || 'unitPrice' in x));
 const mb = (n: number) => `${(n / 1_000_000).toFixed(1)} MB`;
 
 async function onFile(e: Event) {
@@ -158,7 +162,7 @@ const storesText = (r: Result) => (r.stores.length ? r.stores.map((s) => s.code)
           </div>
         </template>
         <input ref="fileInput" type="file" accept=".json,application/json,text/plain" hidden data-test="bm-file-input" @change="onFile" />
-        <span class="hint">Items response: unitPrice goes into the price group; each size is its own product; blocked items become inactive; an existing product keeps its category; itemPrices are not used.</span>
+        <span class="hint">Items response: the price is itemPrices unitPriceInclVAT; an item with no itemPrices row is not sold in this price group (skipped, and removed if an earlier sync put it there); each size is its own product; blocked items become inactive; an existing product keeps its category.</span>
       </div>
       <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
       <div class="row" style="justify-content: flex-end">
@@ -181,7 +185,10 @@ const storesText = (r: Result) => (r.stores.length ? r.stores.map((s) => s.code)
         <div><b>{{ preview.categoriesCreated }}</b><span>new categories</span></div>
       </div>
       <div class="small">Sold in: <b>{{ storesText(preview) }}</b><template v-if="preview.addedToStores"> ({{ preview.addedToStores }} new listings)</template> · {{ preview.optionsUpdated }} items with new sizes or options · {{ preview.pointsUpdated }} with new points</div>
-      <SelectButton v-model="tab" :options="[{ l: `Prices ${preview.pricesChanged}`, v: 'prices' }, { l: `New products ${preview.productsCreated}`, v: 'new' }]" option-label="l" option-value="v" :allow-empty="false" />
+      <div v-if="preview.notSold" class="small" data-test="bm-not-sold">
+        Not sold in {{ preview.priceGroup.code }} (no price in itemPrices): <b>{{ preview.notSold }}</b> items skipped<template v-if="preview.removed?.length">; <b>{{ preview.removed.length }}</b> of them had a price here from an earlier sync: it is removed and {{ preview.unlistedFromStores }} store listings stop</template>.
+      </div>
+      <SelectButton v-model="tab" :options="[{ l: `Prices ${preview.pricesChanged}`, v: 'prices' }, { l: `New products ${preview.productsCreated}`, v: 'new' }, ...(preview.removed?.length ? [{ l: `Removed ${preview.removed.length}`, v: 'removed' }] : [])]" option-label="l" option-value="v" :allow-empty="false" />
       <div class="bm-table">
         <template v-if="tab === 'prices'">
           <div class="bm-row bm-th"><span>SKU</span><span>Product</span><span class="num">Now</span><span class="num">New</span></div>
@@ -190,6 +197,10 @@ const storesText = (r: Result) => (r.stores.length ? r.stores.map((s) => s.code)
             <span class="mono small">{{ c.sku }}</span><span class="ell">{{ c.name }}</span>
             <span class="num muted">{{ c.old === null ? 'not set' : money(c.old) }}</span><b class="num">{{ money(c.new) }}</b>
           </div>
+        </template>
+        <template v-else-if="tab === 'removed'">
+          <div class="bm-row bm-th"><span>SKU</span><span>Product</span><span /><span class="num">In {{ preview.priceGroup.code }}</span></div>
+          <div v-for="p in preview.removed" :key="p.sku" class="bm-row" data-test="bm-removed"><span class="mono small">{{ p.sku }}</span><span class="ell">{{ p.name }}</span><span /><span class="num muted">removed</span></div>
         </template>
         <template v-else>
           <div class="bm-row bm-th"><span>SKU</span><span>Product</span><span /><span class="num">Price</span></div>
@@ -207,7 +218,7 @@ const storesText = (r: Result) => (r.stores.length ? r.stores.map((s) => s.code)
     <div v-else-if="done" class="form">
       <Message severity="success" :closable="false" data-test="bm-result">
         <b>{{ done.items }} items</b> synced into <b>{{ done.priceGroup.code }}</b>: {{ done.productsCreated }} new, {{ done.productsUpdated }} updated,
-        {{ done.pricesChanged }} prices set or changed, {{ done.categoriesCreated }} new categories. Sold in: {{ storesText(done) }}.
+        {{ done.pricesChanged }} prices set or changed, {{ done.categoriesCreated }} new categories. Sold in: {{ storesText(done) }}.<template v-if="done.notSold"> {{ done.notSold }} items not sold here were skipped<template v-if="done.removed?.length">, {{ done.removed.length }} removed from {{ done.priceGroup.code }}</template>.</template>
       </Message>
       <div class="row" style="justify-content: flex-end">
         <Button label="Sync another" text @click="back" />
