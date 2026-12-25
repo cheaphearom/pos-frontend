@@ -4,6 +4,7 @@
 //  - the popup asks for a price group and the pasted list_item_menu_full response
 //  - Preview shows the counts, the price changes (now -> new) and the new products; nothing is saved yet
 //  - Sync saves them: the result names the price group; a second preview with a new price shows the change
+//  - a large BROWN items response (.json file over 2 MB) is uploaded: only the fields the sync uses are sent
 //  - Stores no longer has the old Sync menu / Sync all menus buttons
 // Needs: seed data, API on :3000, vite preview on :4173, Playwright. The products it makes are switched off.
 const { chromium } = require('playwright');
@@ -70,12 +71,33 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   ok((await one.count()) === 1 && /3\.00[\s\S]*3\.40/.test(await one.first().innerText()), `the change shows $3.00 -> $3.40 (${(await one.first().innerText()).replace(/\s+/g, ' ')})`);
   await p.keyboard.press('Escape');
 
+  // 4b. upload a BROWN items response bigger than the server's 2 MB limit (the price lists are not sent)
+  const C = `E2EMS-${run}-C`;
+  const priceRow = { priceListCode: 'SPL0001', sourceType: 'Customer_x0020_Price_x0020_Group', sourceNo: 'DP', description: 'x'.repeat(400), unitPrice: 9.9, startingDate: '2026-12-16', endingDate: '0001-01-01' };
+  const itemsJson = JSON.stringify({ '@odata.count': 1, value: [
+    { number: C, displayName: `Sync Noodle ${run}-Small`, itemCategoryCode: 'FOOD', blocked: false, unitRedeem: 83, unitPrice: 5.300000000000001, itemPrices: Array.from({ length: 4500 }, () => priceRow),
+      itemModifiers: [{ itemSubModifiers: [{ description: 'Extra', infocodeSubCodes: [{ description: 'Extra French Fried', triggerCode: 'IR-00311', totalAmount: 1 }] }] }] },
+  ] });
+  ok(itemsJson.length > 2_000_000, `the test file is over 2 MB (${(itemsJson.length / 1e6).toFixed(1)} MB)`);
+  await p.click('[data-test=brown-sync-open]');
+  await p.waitForSelector('[data-test=bm-form]');
+  await p.setInputFiles('[data-test=bm-file-input]', { name: 'items.json', mimeType: 'application/json', buffer: Buffer.from(itemsJson) });
+  await p.waitForSelector('[data-test=bm-file]');
+  ok((await p.locator('[data-test=bm-paste]').count()) === 0 && /items\.json/.test(await p.locator('[data-test=bm-file]').innerText()), 'the uploaded file replaces the paste box');
+  if (OUT) await p.screenshot({ path: OUT + 'brown-items-upload.png' });
+  await p.click('[data-test=bm-preview]');
+  await p.waitForSelector('[data-test=bm-review]', { timeout: 15000 }).catch(() => {});
+  const review = (await p.locator('[data-test=bm-review]').count()) ? await p.locator('[data-test=bm-review]').innerText() : await p.locator('[data-test=bm-form]').innerText();
+  ok(review.includes(C) && /5\.30/.test(review), `the items preview shows the new product at $5.30 (${review.replace(/\s+/g, ' ').slice(0, 120)})`);
+  if (OUT) await p.screenshot({ path: OUT + 'brown-items-preview.png' });
+  await p.keyboard.press('Escape');
+
   // 5. Stores: no menu sync buttons
   await p.goto(W + '/stores'); await p.waitForTimeout(900);
   ok(!(await p.locator('button', { hasText: 'Sync all menus' }).count()) && (await p.locator('[data-test=sync-stores]').count()) === 1, 'Stores keeps Sync stores, without Sync all menus');
 
   // clean up
-  for (const sku of [A, B]) {
+  for (const sku of [A, B, `E2EMS-${run}-C`]) {
     const r = await api('GET', `/products?search=${encodeURIComponent(sku)}`);
     const x = (r.data ?? r).find((y) => y.sku === sku);
     if (x) await api('PATCH', `/products/${x.id}`, { isActive: false });

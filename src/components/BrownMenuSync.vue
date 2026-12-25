@@ -1,7 +1,9 @@
 <!-- Copyright (c) 2026 Chea Phearom. All rights reserved. Proprietary and confidential: see the LICENSE file. -->
 <script setup lang="ts">
-// Products page > Sync from BROWN: paste BROWN's list_item_menu_full response, pick the price group its prices are for,
-// see what would change, then sync. Products are matched by SKU (BROWN item_id).
+// Products page > Sync from BROWN: paste or upload BROWN's list_item_menu_full response or its items response
+// ({ "@odata.count", value: [...] }), pick the price group its prices are for, see what would change, then sync.
+// Products are matched by SKU (BROWN item_id / item number). The items response is large (about 10 MB for 800 items),
+// so only the fields the sync uses are sent.
 import { computed, reactive, ref } from 'vue';
 import { api } from '@/api/client';
 import { useNotify } from '@/composables/useNotify';
@@ -31,6 +33,11 @@ const KIND_NOTE: Record<PriceGroup['kind'], string> = {
 };
 const groups = ref<PriceGroup[]>([]);
 const f = reactive({ priceGroupId: null as string | null, pasted: '' });
+/** An uploaded response file (used instead of the pasted text) */
+const file = ref<{ name: string; size: number; text: string } | null>(null);
+const fileInput = ref<HTMLInputElement | null>(null);
+/** The server takes up to 2 MB per request */
+const MAX_BODY = 1_900_000;
 const busy = ref(false);
 const error = ref('');
 const preview = ref<Result | null>(null);
@@ -48,12 +55,48 @@ function onShow() {
     if (!f.priceGroupId) f.priceGroupId = r.find((g) => g.kind === 'ALL')?.id ?? null;
   }).catch((e) => (error.value = e?.message ?? String(e)));
 }
+/** The fields of a BROWN items response the sync uses (the response is mostly price lists and ids it does not use) */
+function trimItems(r: any) {
+  const pick = (o: any, keys: string[]) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
+  return {
+    value: (r.value as any[]).map((it) => ({
+      ...pick(it, ['number', 'displayName', 'displayName2', 'itemCategoryCode', 'blocked', 'unitPrice', 'unitRedeem']),
+      itemModifiers: (Array.isArray(it?.itemModifiers) ? it.itemModifiers : []).map((m: any) => ({
+        itemSubModifiers: (Array.isArray(m?.itemSubModifiers) ? m.itemSubModifiers : []).map((g: any) => ({
+          ...pick(g, ['description', 'infocodePrompt']),
+          infocodeSubCodes: (Array.isArray(g?.infocodeSubCodes) ? g.infocodeSubCodes : []).map((o: any) => pick(o, ['description', 'triggerCode', 'totalAmount'])),
+        })),
+      })),
+    })),
+  };
+}
+const isItems = (r: any) => Array.isArray(r?.value) && r.value.some((x: any) => x && typeof x === 'object' && 'number' in x && 'unitPrice' in x);
+const mb = (n: number) => `${(n / 1_000_000).toFixed(1)} MB`;
+
+async function onFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const picked = input.files?.[0];
+  input.value = '';
+  if (!picked) return;
+  error.value = '';
+  file.value = { name: picked.name, size: picked.size, text: await picked.text() };
+}
 function body() {
   if (!f.priceGroupId) { error.value = 'Pick the price group the prices are for.'; return null; }
-  try { return { priceGroupId: f.priceGroupId, response: JSON.parse(f.pasted) }; } catch {
-    error.value = 'That is not the whole response: it must start with { and end with } (copy it again from Postman).';
+  let response: any;
+  try { response = JSON.parse(file.value?.text ?? f.pasted); } catch {
+    error.value = file.value
+      ? `${file.value.name} is not a whole JSON response: save the response again from Postman.`
+      : 'That is not the whole response: it must start with { and end with } (copy it again from Postman).';
     return null;
   }
+  if (isItems(response)) response = trimItems(response);
+  const size = JSON.stringify(response).length;
+  if (size > MAX_BODY) {
+    error.value = `The response is too large to send (${mb(size)}, at most ${mb(MAX_BODY)}). Sync it in parts, e.g. one category at a time.`;
+    return null;
+  }
+  return { priceGroupId: f.priceGroupId, response };
 }
 async function runPreview() {
   error.value = '';
@@ -93,7 +136,7 @@ const storesText = (r: Result) => (r.stores.length ? r.stores.map((s) => s.code)
 <template>
   <Dialog v-model:visible="visible" header="Sync products from BROWN" modal :style="{ width: preview ? '860px' : '600px' }" :breakpoints="{ '900px': '96vw' }" @show="onShow">
     <form v-if="!preview && !done" class="form" data-test="bm-form" @submit.prevent="runPreview">
-      <div class="small muted">Paste BROWN's <b>list_item_menu_full</b> response. Products are matched by SKU (BROWN item_id): names, pictures and categories are updated, new items are created. The prices go into the price group you pick; other price groups keep theirs.</div>
+      <div class="small muted">Paste or upload BROWN's <b>list_item_menu_full</b> response or its <b>items</b> response (<code>{ "value": [ … ] }</code>). Products are matched by SKU (BROWN item_id or item number): names, pictures and categories are updated, new items are created. The prices go into the price group you pick; other price groups keep theirs.</div>
       <div class="field">
         <label>Price group *</label>
         <Select v-model="f.priceGroupId" :options="groupOptions" option-label="label" option-value="id" placeholder="The price group these prices are for" data-test="bm-group">
@@ -102,8 +145,21 @@ const storesText = (r: Result) => (r.stores.length ? r.stores.map((s) => s.code)
         <span v-if="picked" class="hint">{{ KIND_NOTE[picked.kind] }}. Its stores sell every synced item.</span>
       </div>
       <div class="field">
-        <label>Menu response *</label>
-        <Textarea v-model="f.pasted" required rows="10" spellcheck="false" class="mono small" data-test="bm-paste" placeholder='Paste the whole Postman response: { "code": "100", "name": "success", "function_name": "list_item_menu_full", "result": { "groups": [ ... ] } }' />
+        <label>Menu or items response *</label>
+        <div v-if="file" class="row bm-file" data-test="bm-file">
+          <i class="pi pi-file" />
+          <span><b>{{ file.name }}</b> · {{ mb(file.size) }}</span>
+          <Button label="Remove" icon="pi pi-times" text size="small" data-test="bm-file-remove" @click="file = null" />
+        </div>
+        <template v-else>
+          <Textarea v-model="f.pasted" rows="10" spellcheck="false" class="mono small" data-test="bm-paste" placeholder='Paste the whole Postman response: { "code": "100", "result": { "groups": [ ... ] } } or { "@odata.count": 793, "value": [ ... ] }' />
+          <div class="row">
+            <Button label="Upload .json file" icon="pi pi-upload" text size="small" data-test="bm-upload" @click="fileInput?.click()" />
+            <span class="small muted">For a large response (Postman: Save response to a file).</span>
+          </div>
+        </template>
+        <input ref="fileInput" type="file" accept=".json,application/json,text/plain" hidden data-test="bm-file-input" @change="onFile" />
+        <span class="hint">Items response: unitPrice goes into the price group; each size is its own product; blocked items become inactive; an existing product keeps its category; itemPrices are not used.</span>
       </div>
       <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
       <div class="row" style="justify-content: flex-end">
@@ -164,6 +220,7 @@ const storesText = (r: Result) => (r.stores.length ? r.stores.map((s) => s.code)
 
 <style scoped>
 .bm-head { justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.bm-file { align-items: center; gap: 8px; padding: 8px 10px; border: 1px dashed var(--p-content-border-color, #ccc); border-radius: 6px; }
 .bm-stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 .bm-stats > div { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; }
 .bm-stats b { font-size: 1.2rem; }
