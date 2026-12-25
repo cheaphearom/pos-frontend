@@ -80,20 +80,22 @@ export function useCatalog(storeId: string) {
     if (syncing.value) return;
     syncing.value = true;
     try {
-      const res = await api.get<{ serverTime: string; full: boolean; products: CatalogItem[]; partners?: Partner[] }>('/products/catalog', {
-        storeId,
-        since: lastSync.value ?? undefined,
-      });
-      let list: CatalogItem[];
-      if (res.full) list = res.products;
-      else {
+      type Res = { serverTime: string; full: boolean; total?: number; products: CatalogItem[]; partners?: Partner[] };
+      const get = (since: string | null) => api.get<Res>('/products/catalog', { storeId, since: since ?? undefined });
+      let res = await get(lastSync.value);
+      let list: CatalogItem[] = [];
+      if (!res.full) {
         const map = new Map(items.value.map((p) => [p.id, p]));
         for (const p of res.products) {
           if (p.isActive) map.set(p.id, p);
           else map.delete(p.id);
         }
         list = [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+        // products deleted on the server never come back as changes: holding more than the store sells means some
+        // are gone, so download the whole list again
+        if (typeof res.total === 'number' && list.length > res.total) res = await get(null);
       }
+      if (res.full) list = res.products;
       index(list);
       if (res.partners) partners.value = res.partners;
       lastSync.value = res.serverTime;
