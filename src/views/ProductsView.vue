@@ -95,7 +95,7 @@ function tickAll(on: boolean) {
 const storesChanged = (r: StoreRow) => !r.was || r.was.sells !== r.sells;
 
 // ── Prices per price group: the only place prices are set. Empty = falls back: a walk-in price group → ALL-P →
-// the selling price; ALL-P → the selling price; DP-P and BROWN APP → the store's walk-in price. Drinks with sizes:
+// the selling price; ALL-P → the selling price; DP-P → the store's walk-in price. Drinks with sizes:
 // the full price of each size. groupId = the price group.
 type GroupRow = { groupId: string; code?: string; name: string; kind?: string; storeGroups?: string[]; stores: number; price: number | null; was?: number | null; sizes?: Record<string, number | null>; wasSizes?: string };
 type PriceGroupIn = { groupId: string; code?: string; name: string; kind?: string; storeGroups?: string[]; stores: number; price: number | null };
@@ -119,10 +119,9 @@ const groupSizesChanged = (r: GroupRow) => JSON.stringify(r.sizes) !== r.wasSize
 /** How a price group row is described */
 const groupNote = (g: GroupRow) => g.kind === 'ALL' ? 'stores without a price group, and the fallback'
   : g.kind === 'PARTNER' ? 'delivery partner orders, every store'
-    : g.kind === 'APP' ? 'BROWN App orders, every store'
       : g.storeGroups?.length ? `${g.storeGroups.join(', ')} · ${g.stores} store(s)` : 'no store group selects it';
 /** What an empty price falls back to */
-const emptyHint = (g: GroupRow) => g.kind === 'PARTNER' || g.kind === 'APP' ? 'store' : g.kind === 'ALL' ? money(form.sellPrice || 0, cur.value) : (() => {
+const emptyHint = (g: GroupRow) => g.kind === 'PARTNER' ? 'store' : g.kind === 'ALL' ? money(form.sellPrice || 0, cur.value) : (() => {
   const all = groupRows.value.find((x) => x.kind === 'ALL');
   return money(all?.price ?? form.sellPrice ?? 0, cur.value);
 })();
@@ -206,7 +205,7 @@ const minRunAt = computed(() => new Date(Date.now() + 2 * 60_000));
 const bulkPreview = ref<any>(null);
 /** The settings the preview was made with: Apply only applies what was previewed */
 const bulkKey = computed(() => JSON.stringify([bulk.scope, bulk.priceGroupId, bulk.type, bulk.value, bulk.round, selected.value.map((p) => p.id)]));
-/** One price group: its prices (DP-P: delivery partners, BROWN APP: the app) */
+/** One price group: its prices (DP-P: delivery partners) */
 const pgList = ref<{ id: string; name: string; label: string; kind: string; storeGroups: { id: string }[] }[]>([]);
 const previewKey = ref('');
 const bulkBody = () => ({
@@ -595,7 +594,7 @@ onMounted(async () => {
             <SelectButton v-model="bulk.scope" :options="[{ l: 'All price groups', v: 'ALL' }, { l: 'One price group', v: 'GROUP' }]" option-label="l" option-value="v" :allow-empty="false" data-test="bulk-scope" />
             <Select v-if="bulk.scope === 'GROUP'" v-model="bulk.priceGroupId" :options="pgList" option-label="label" option-value="id" placeholder="Choose the price group" data-test="bulk-group" />
           </div>
-          <span class="hint">{{ bulk.scope === 'ALL' ? 'The normal price and every price group\'s own price and size prices (ALL-P, DP-P and BROWN APP too).' : 'Only this price group\'s prices (its price and size prices), in every store using it. Delivery partner prices: choose DP-P.' }}</span>
+          <span class="hint">{{ bulk.scope === 'ALL' ? 'The normal price and every price group\'s own price and size prices (ALL-P and DP-P too).' : 'Only this price group\'s prices (its price and size prices), in every store using it. Delivery partner prices: choose DP-P.' }}</span>
         </div>
         <div class="form-2">
           <div class="field"><label>Change</label>
@@ -770,7 +769,7 @@ onMounted(async () => {
                 </tbody>
               </table>
             </div>
-            <span class="hint">A store sells at the price group its store group selects; empty = ALL-P, then the selling price. DP-P prices every delivery partner order and BROWN APP every BROWN App order; empty = the store's price. Which products a partner does not sell: tick products in the list → Delivery partner.</span>
+            <span class="hint">A store sells at the price group its store group selects; empty = ALL-P, then the selling price. DP-P prices every delivery partner order; empty = the store's price. BROWN App orders use the store's price. Which products a partner does not sell: tick products in the list → Delivery partner.</span>
             <div class="row small" style="gap: 14px"><RouterLink to="/price-groups">Price groups</RouterLink><RouterLink to="/store-groups">Store groups</RouterLink><RouterLink to="/stores">Stores (delivery partners)</RouterLink></div>
           </div>
       <template #footer><span class="small muted foot-note">Saved with the product's Save.</span><Button label="Done" icon="pi pi-check" data-test="sec-done" @click="sec = null" /></template>

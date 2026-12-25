@@ -12,13 +12,13 @@ import { nameColor } from '@/utils/colors';
 
 type GStore = { id: string; code: string; name: string; isActive: boolean; groupId: string | null };
 type Group = { id: string; code: string; name: string; note: string | null; priceCount: number; priceGroup: { id: string; code: string; name: string; kind: string } | null; stores: GStore[] };
-type PriceGroup = { id: string; code: string; name: string; kind: 'STORE' | 'ALL' | 'PARTNER' | 'APP' };
+type PriceGroup = { id: string; code: string; name: string; kind: 'STORE' | 'ALL' | 'PARTNER' };
 type Diff = { productId: string; sku: string; name: string; store: string; group: string };
 
 const notify = useNotify();
 const groups = ref<Group[]>([]);
 const priceGroups = ref<PriceGroup[]>([]);
-/** The price groups a store group can select: walk-in ones (shared) and ALL-P; never DP-P or BROWN APP */
+/** The price groups a store group can select: walk-in ones (shared) and ALL-P; never DP-P */
 const pgOptions = computed(() => [
   { id: null, label: 'None: ALL-P' },
   ...priceGroups.value.filter((p) => p.kind === 'STORE' || p.kind === 'ALL').map((p) => ({ id: p.id, label: `${p.name} (${p.code})` })),

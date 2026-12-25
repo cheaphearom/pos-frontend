@@ -7,9 +7,9 @@ import { useNotify } from '@/composables/useNotify';
 // Price groups: named price lists, the only place prices are set (Products → Prices, or bulk changes).
 //  - Walk-in price groups (e.g. AIRPORT-P): store groups select one on the Store groups page; several can share one.
 //  - ALL-P: stores whose store group selects none, and products missing in the selected price group.
-//  - DP-P: delivery partner orders in every store. BROWN APP: BROWN App orders in every store.
-// ALL-P, DP-P and BROWN APP are made by the system and cannot be deleted.
-type Kind = 'STORE' | 'ALL' | 'PARTNER' | 'APP';
+//  - DP-P: delivery partner orders in every store. BROWN App orders use the ordering store's price.
+// ALL-P and DP-P are made by the system and cannot be deleted.
+type Kind = 'STORE' | 'ALL' | 'PARTNER';
 type PriceGroup = {
   id: string; code: string; name: string; kind: Kind; note: string | null; system: boolean;
   storeGroups: { id: string; code: string; name: string; stores: number }[]; stores: number;
@@ -20,7 +20,6 @@ const KIND: Record<Kind, { tag: string; severity: string; usedBy: string }> = {
   STORE: { tag: '', severity: 'secondary', usedBy: '' },
   ALL: { tag: 'All stores', severity: 'success', usedBy: 'Stores whose store group selects no price group, and products missing in the selected one' },
   PARTNER: { tag: 'Delivery partners', severity: 'warn', usedBy: 'Every delivery partner order (Grab, foodpanda...), in every store that sells on the partner' },
-  APP: { tag: 'BROWN App', severity: 'info', usedBy: 'Every BROWN App checkout and order, in every store' },
 };
 
 const usedBy = (g: PriceGroup) => g.storeGroups.map((s) => s.name).join(', ');
@@ -94,8 +93,8 @@ async function remove(g: PriceGroup) {
       <p class="small muted mt">
         Set the prices on <RouterLink to="/products">Products</RouterLink> (a product → Prices, or tick products → Change prices → One price group).
         A store sells at the price group its <RouterLink to="/store-groups">store group</RouterLink> selects; a product without a price there uses
-        <b>ALL-P</b>, then its normal price. Delivery partner orders use <b>DP-P</b> and BROWN App orders <b>BROWN APP</b>; a product without a price there
-        uses the store's price. Which partners a store sells on is set on <RouterLink to="/stores">Stores</RouterLink>.
+        <b>ALL-P</b>, then its normal price. Delivery partner orders use <b>DP-P</b>; a product without a price there uses the store's price.
+        BROWN App orders use the price of the store they are ordered from. Which partners a store sells on is set on <RouterLink to="/stores">Stores</RouterLink>.
       </p>
     </div>
 
