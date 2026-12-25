@@ -88,7 +88,20 @@ export async function printSlipTo(printer: string, el: HTMLElement) {
 }
 
 // ── Network printers (LOK Print)
-type NetPrinter = { id: string; receipts: boolean; kitchen: boolean; stationIds: string[]; isActive: boolean };
+export type NetPrinter = { id: string; name: string; receipts: boolean; kitchen: boolean; stationIds: string[]; isActive: boolean };
+
+// This till's own receipt printer (stores with two counters: POS 1 → Cashier 1, POS 2 → Cashier 2), kept on this computer
+const TILL_RECEIPT = 'pos.tillReceipt';
+export function tillReceiptPrinter(storeId: string): string | null {
+  try { return JSON.parse(localStorage.getItem(TILL_RECEIPT) ?? '{}')?.[storeId] ?? null; } catch { return null; }
+}
+export function setTillReceiptPrinter(storeId: string, printerId: string | null) {
+  try {
+    const all = JSON.parse(localStorage.getItem(TILL_RECEIPT) ?? '{}') ?? {};
+    if (printerId) all[storeId] = printerId; else delete all[storeId];
+    localStorage.setItem(TILL_RECEIPT, JSON.stringify(all));
+  } catch { /* private window */ }
+}
 const netCache = new Map<string, { at: number; list: NetPrinter[] }>();
 /** The store's switched-on network printers (cached 1 minute; none when the list can't be read) */
 export async function networkPrinters(storeId: string): Promise<NetPrinter[]> {
@@ -137,6 +150,9 @@ export async function printSlips(slips: Slip[], net?: NetOptions): Promise<{ dir
   const list = net?.storeId ? await networkPrinters(net.storeId) : [];
   const rest: Slip[] = [];
   const counts: Record<string, number> = {};
+  // receipts, copies and the drawer: this till's own receipt printer when it chose one (else the store's first)
+  const mine = net?.storeId ? tillReceiptPrinter(net.storeId) : null;
+  const ownReceipt = mine && list.some((p) => p.id === mine && p.receipts) ? mine : undefined;
   for (const s of slips) {
     if (!net || !netTakes(s, list)) { rest.push(s); continue; }
     const n = (counts[s.kind + (s.station ?? '')] = (counts[s.kind + (s.station ?? '')] ?? 0) + 1);
@@ -144,6 +160,7 @@ export async function printSlips(slips: Slip[], net?: NetOptions): Promise<{ dir
     try {
       const r = await api.post<{ agentOnline: boolean }>('/printers/jobs', {
         storeId: net.storeId, kind: JOB_KIND[s.kind], image: await slipImage(s.el), stationId: s.station ?? undefined,
+        printerId: s.kind === 'kitchen' ? undefined : ownReceipt,
         openDrawer: s.kind === 'customer' && !!net.cash, clientKey: key, title: net.title,
       });
       network++;

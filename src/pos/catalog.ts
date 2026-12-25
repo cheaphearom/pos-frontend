@@ -25,6 +25,8 @@ export interface CatalogItem {
   baseName?: string | null;
   /** This product's size: Small / Medium / Large */
   sizeName?: string | null;
+  /** Kitchen station that makes it, by name (e.g. Hot Drink); else its category's station */
+  kitchenStation?: string | null;
   /** Drink option groups (Size, Sugar...) in order */
   modifierGroupIds?: string[];
   /** This store's own options and prices for the product (sizes, BROWN options) */
