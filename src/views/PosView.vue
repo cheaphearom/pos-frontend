@@ -26,7 +26,7 @@ import { optionsText } from '@/utils/modifiers';
 import PosReceipt from '@/components/pos/PosReceipt.vue';
 import { printElement } from '@/utils/print';
 import KitchenTicket from '@/components/pos/KitchenTicket.vue';
-import { printSlips, type Slip } from '@/pos/printing';
+import { printSlips, networkPrinters, tillReceiptPrinter, setTillReceiptPrinter, type Slip, type NetPrinter } from '@/pos/printing';
 import ManagerApproval from '@/components/ManagerApproval.vue';
 import RegisterReport from '@/components/RegisterReport.vue';
 import { useNotify } from '@/composables/useNotify';
@@ -1248,7 +1248,7 @@ type SlipKind = Slip['kind'];
 // Kitchen tickets: one per kitchen station (only its categories), or one with every item when the store has no stations
 type KTicket = { id: string | null; name: string | null; items: any[] };
 type Station = { id: string; name: string; categoryIds: string[] };
-const stations = computed<Station[]>(() => ((store.value as any)?.kitchenStations ?? []).filter((st: Station) => st.categoryIds?.length));
+const stations = computed<Station[]>(() => ((store.value as any)?.kitchenStations ?? []).filter((st: Station) => st.name?.trim()));
 const slipTickets = ref<KTicket[]>([]);
 let slipKitchenEls: HTMLElement[] = [];
 const setKitchenEl = (i: number) => (el: any) => { if (el) slipKitchenEls[i] = el as HTMLElement; };
@@ -1263,14 +1263,20 @@ function withSubcategories(ids: string[]) {
   return all;
 }
 const productCategory = computed(() => new Map(catalog.items.value.map((p) => [p.id, p.categoryId ?? null])));
+const productStation = computed(() => new Map(catalog.items.value.map((p) => [p.id, (p.kitchenStation ?? '').trim().toLowerCase()])));
+/** The station that makes an item: the product's own station (by name), else the first station with its category */
+function stationOf(i: any): string | null {
+  const own = productStation.value.get(i.productId);
+  if (own) { const st = stations.value.find((s) => s.name.trim().toLowerCase() === own); if (st) return st.id; }
+  const c = i.categoryId ?? productCategory.value.get(i.productId) ?? null;
+  if (!c) return null;
+  return stations.value.find((s) => withSubcategories(s.categoryIds ?? []).has(c))?.id ?? null;
+}
 function kitchenTicketsFor(sale: any): KTicket[] {
   const items = sale?.items ?? [];
   if (!stations.value.length) return [{ id: null, name: null, items }];
   return stations.value
-    .map((st) => {
-      const cats = withSubcategories(st.categoryIds);
-      return { id: st.id, name: st.name, items: items.filter((i: any) => { const c = i.categoryId ?? productCategory.value.get(i.productId) ?? null; return !!c && cats.has(c); }) };
-    })
+    .map((st) => ({ id: st.id, name: st.name, items: items.filter((i: any) => stationOf(i) === st.id) }))
     .filter((t) => t.items.length); // a station with nothing to make prints nothing; items in no station are not printed
 }
 /** The slips this store prints after a sale */
@@ -1434,6 +1440,24 @@ async function doSaveCash(approvalId?: string) {
     notify.success(cashForm.type === 'PAY_IN' ? 'Cash in recorded' : 'Cash out recorded', `${cashForm.currency === 'KHR' ? formatKhr(cashForm.amount) : m(cashForm.amount)} · ${cashForm.reason}`);
     cashDlg.value = false;
   } catch (e) { notify.error(e); } finally { cashForm.busy = false; }
+}
+// This till's own receipt printer (two counters, each with its own printer and cash drawer)
+const receiptPrinters = ref<NetPrinter[]>([]);
+const tillPrinterId = ref<string | null>(null);
+const tillPrinterDlg = ref(false);
+async function loadReceiptPrinters() {
+  const id = app.currentStoreId;
+  receiptPrinters.value = id ? (await networkPrinters(id)).filter((p) => p.receipts) : [];
+  const saved = id ? tillReceiptPrinter(id) : null;
+  tillPrinterId.value = saved && receiptPrinters.value.some((p) => p.id === saved) ? saved : null;
+}
+watch(() => app.currentStoreId, () => { loadReceiptPrinters().catch(() => undefined); }, { immediate: true });
+const tillPrinterName = computed(() => receiptPrinters.value.find((p) => p.id === tillPrinterId.value)?.name ?? null);
+const tillPrinterOptions = computed(() => [{ id: null, name: `Store's first (${receiptPrinters.value[0]?.name ?? '-'})` }, ...receiptPrinters.value.map((p) => ({ id: p.id, name: p.name }))]);
+function saveTillPrinter() {
+  if (app.currentStoreId) setTillReceiptPrinter(app.currentStoreId, tillPrinterId.value);
+  tillPrinterDlg.value = false;
+  notify.success(`Receipts from this till print on ${tillPrinterName.value ?? 'the store\'s first receipt printer'}`);
 }
 const xDlg = ref(false);
 const xReport = ref<any>(null);
@@ -1711,6 +1735,8 @@ async function logout() {
         v-tooltip.bottom="'Delivery partner orders: ready ones are waiting for the rider'" data-test="riders" @click="loadRiders(); ridersDlg = true" />
       <Button v-if="activePartners.length" icon="pi pi-ban" :label="partnerSoldOut.length ? `Delivery sold out (${partnerSoldOut.length})` : 'Delivery sold out'" size="small" text :disabled="!online"
         v-tooltip.bottom="'Products not offered on delivery partner orders in this store (kept for walk-in customers)'" data-test="partner-soldout" @click="soldSearch = ''; soldDlg = true" />
+      <Button v-if="receiptPrinters.length > 1" icon="pi pi-print" :label="tillPrinterName ?? 'Printer'" size="small" text
+        v-tooltip.bottom="'This till\'s receipt printer and cash drawer'" data-test="till-printer" @click="loadReceiptPrinters(); tillPrinterDlg = true" />
       <Button icon="pi pi-search" label="Find" size="small" text :disabled="!online" v-tooltip.bottom="'Find a sale by receipt number or delivery order number: reprint or refund'" data-test="find-sale" @click="openFind" />
       <Button v-if="!auth.isManager" icon="pi pi-receipt" label="Sales" size="small" text v-tooltip.bottom="'Your sales: reprint, refund or void (manager PIN)'" @click="router.push('/sales')" />
       <Button :icon="displayConnected ? 'pi pi-desktop' : 'pi pi-external-link'" :label="displayConnected ? 'Display on' : 'Customer display'" size="small" :severity="displayConnected ? 'success' : 'secondary'" text
@@ -1977,6 +2003,15 @@ async function logout() {
     </Dialog>
     <ManagerApproval v-model:visible="cashApprDlg" :store-id="app.currentStoreId" action="CASH_OUT" :amount="cashUsdValue" :reason="cashForm.reason"
       :message="`Cash out ${cashForm.currency === 'KHR' ? formatKhr(cashForm.amount) : m(cashForm.amount)}: ${cashForm.reason}`" @approved="(a) => doSaveCash(a.approvalId)" />
+    <Dialog v-model:visible="tillPrinterDlg" header="This till's printer" modal :style="{ width: '420px' }" :breakpoints="{ '480px': '96vw' }">
+      <p class="muted" style="margin-top: 0">Receipts, cashier copies and the cash drawer of <b>this till</b> go to this printer. Kitchen and drink tickets still go to their stations' printers.</p>
+      <Select v-model="tillPrinterId" :options="tillPrinterOptions" option-label="name" option-value="id" class="w-full" data-test="till-printer-select" />
+      <template #footer>
+        <Button label="Cancel" text @click="tillPrinterDlg = false" />
+        <Button label="Save" icon="pi pi-check" data-test="till-printer-save" @click="saveTillPrinter" />
+      </template>
+    </Dialog>
+
     <Dialog v-model:visible="xDlg" header="X report" modal :style="{ width: '440px' }" :breakpoints="{ '480px': '96vw' }">
       <RegisterReport v-if="xReport" :report="xReport" />
       <div class="row mt no-print" style="justify-content: flex-end">

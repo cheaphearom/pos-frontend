@@ -54,6 +54,25 @@ function notOnTags(p: any) {
 const itemsDlg = ref(false);
 const items = reactive({ partnerId: null as string | null, groupId: null as string | null, sold: false, busy: false });
 const itemsGroups = computed(() => allGroups.value);
+// Kitchen station of the ticked products (e.g. all iced drinks → Cold Drink)
+const stationDlg = ref(false);
+const stationBulk = reactive({ name: '', busy: false });
+/** Station names used in the stores, offered when typing a station */
+const stationNames = computed(() => [...new Set(app.stores.flatMap((s: any) => (s.kitchenStations ?? []).map((st: any) => String(st.name ?? '').trim())).filter(Boolean))].sort());
+function openStation() {
+  Object.assign(stationBulk, { name: '', busy: false });
+  stationDlg.value = true;
+}
+async function applyStation() {
+  stationBulk.busy = true;
+  try {
+    const r = await api.put<{ changed: number; station: string | null }>('/products/kitchen-station', { productIds: selected.value.map((p) => p.id), station: stationBulk.name.trim() || null });
+    notify.success(r.station ? `${r.changed} product(s) now print at ${r.station}` : `${r.changed} product(s) print by their category again`, 'Tills get it within 5 minutes.');
+    stationDlg.value = false;
+    selected.value = [];
+    list.load();
+  } catch (e) { notify.error(e instanceof Error ? e.message : String(e)); } finally { stationBulk.busy = false; }
+}
 function openItems() {
   if (!items.partnerId || !allPartners.value.some((p) => p.id === items.partnerId)) items.partnerId = allPartners.value.find((p) => p.isActive)?.id ?? null;
   Object.assign(items, { groupId: null, sold: false, busy: false });
@@ -179,7 +198,7 @@ async function toggleListed(p: Product, on: boolean) {
 }
 
 const cur = computed(() => app.currentStore?.currency ?? 'USD');
-const empty = () => ({ id: '', sku: '', barcode: '', name: '', nameKm: '', baseCode: '', baseName: '', sizeName: '', description: '', categoryId: null as string | null, unit: 'pcs', costPrice: 0, sellPrice: 0, taxable: true, trackStock: true, isActive: true, imageUrl: '', modifierGroupIds: [] as string[], isIngredient: false, onlineAvailable: true, madeInHouse: false, batchYield: 1, shelfLifeHours: null as number | null });
+const empty = () => ({ id: '', sku: '', barcode: '', name: '', nameKm: '', baseCode: '', baseName: '', sizeName: '', kitchenStation: '', description: '', categoryId: null as string | null, unit: 'pcs', costPrice: 0, sellPrice: 0, taxable: true, trackStock: true, isActive: true, imageUrl: '', modifierGroupIds: [] as string[], isIngredient: false, onlineAvailable: true, madeInHouse: false, batchYield: 1, shelfLifeHours: null as number | null });
 const pack = reactive({ size: null as number | null, price: null as number | null });
 function applyPack() {
   if (pack.size && pack.price !== null) form.costPrice = Math.round((pack.price / pack.size) * 1e6) / 1e6;
@@ -381,7 +400,7 @@ async function edit(p: Product) {
     .catch((e) => notify.error(e))
     .finally(() => (loadingStores.value = false));
   Object.assign(form, {
-    ...empty(), ...p, barcode: p.barcode ?? '', nameKm: (p as any).nameKm ?? '', baseCode: (p as any).baseCode ?? '', baseName: (p as any).baseName ?? '', sizeName: (p as any).sizeName ?? '', description: p.description ?? '', costPrice: Number(p.costPrice), sellPrice: Number(p.sellPrice),
+    ...empty(), ...p, barcode: p.barcode ?? '', nameKm: (p as any).nameKm ?? '', baseCode: (p as any).baseCode ?? '', baseName: (p as any).baseName ?? '', sizeName: (p as any).sizeName ?? '', kitchenStation: (p as any).kitchenStation ?? '', description: p.description ?? '', costPrice: Number(p.costPrice), sellPrice: Number(p.sellPrice),
     imageUrl: (p as any).imageUrl ?? '', modifierGroupIds: ((p as any).modifierGroups ?? []).map((m: any) => m.groupId),
     isIngredient: !!(p as any).isIngredient,
     onlineAvailable: !!(p as any).onlineAvailable,
@@ -400,7 +419,7 @@ async function save() {
   try {
     // Only the form's own fields: the edited product also carries createdAt, category, price, stock...
     const { id, ...body } = Object.fromEntries(Object.keys(empty()).map((k) => [k, (form as any)[k]])) as ReturnType<typeof empty>;
-    const payload = { ...body, barcode: body.barcode || undefined, description: body.description || undefined, nameKm: body.nameKm.trim() || null, baseCode: body.baseCode.trim() || null, baseName: body.baseName.trim() || null, sizeName: body.sizeName.trim() || null, categoryId: body.categoryId || undefined, imageUrl: photo.file ? undefined : body.imageUrl || null };
+    const payload = { ...body, barcode: body.barcode || undefined, description: body.description || undefined, nameKm: body.nameKm.trim() || null, baseCode: body.baseCode.trim() || null, baseName: body.baseName.trim() || null, sizeName: body.sizeName.trim() || null, kitchenStation: body.kitchenStation.trim() || null, categoryId: body.categoryId || undefined, imageUrl: photo.file ? undefined : body.imageUrl || null };
     let pid = id;
     if (id) {
       await api.patch(`/products/${id}`, payload);
@@ -467,6 +486,7 @@ onMounted(async () => {
         <Button v-if="auth.isManager" label="Price history" icon="pi pi-history" severity="secondary" text data-test="hist-open" @click="openHistory()" />
         <Button v-if="auth.has('pricing') && schedules.length" :label="pendingSchedules ? `Scheduled prices (${pendingSchedules})` : 'Scheduled prices'" icon="pi pi-calendar-clock" severity="secondary" text data-test="sched-open" @click="loadSchedules(); schedDlg = true" />
         <Button v-if="auth.has('pricing') && selected.length && allPartners.length" :label="`Delivery partner (${selected.length})`" icon="pi pi-truck" severity="secondary" data-test="items-open" @click="openItems" />
+        <Button v-if="auth.has('products') && selected.length" :label="`Kitchen station (${selected.length})`" icon="pi pi-print" severity="secondary" data-test="station-open" @click="openStation" />
         <Button v-if="auth.has('pricing') && selected.length" :label="`Change prices (${selected.length})`" icon="pi pi-percentage" severity="secondary" data-test="bulk-open" @click="openBulk" />
         <Button v-if="auth.isAdmin" label="Sync from BROWN" icon="pi pi-sync" severity="secondary" outlined data-test="brown-sync-open" @click="brownDlg = true" />
         <Button v-if="auth.has('products')" label="New product" icon="pi pi-plus" @click="openNew()" />
@@ -566,6 +586,20 @@ onMounted(async () => {
       </div>
     </Dialog>
 
+    <datalist id="station-names"><option v-for="n in stationNames" :key="n" :value="n" /></datalist>
+    <Dialog v-model:visible="stationDlg" header="Kitchen station" modal :style="{ width: '460px' }" :breakpoints="{ '500px': '96vw' }">
+      <div class="form" data-test="station-dlg">
+        <p class="muted" style="margin: 0">{{ selected.length }} product(s) ticked. Their kitchen and drink tickets print at this station's printer, in every store that has a station with this name.</p>
+        <div class="field"><label>Station</label>
+          <InputText v-model="stationBulk.name" maxlength="40" list="station-names" placeholder="e.g. Hot Drink (empty = by category)" data-test="station-name" />
+        </div>
+        <div class="row" style="justify-content: flex-end">
+          <Button label="Cancel" text severity="secondary" @click="stationDlg = false" />
+          <Button label="Apply" icon="pi pi-check" :loading="stationBulk.busy" data-test="station-apply" @click="applyStation" />
+        </div>
+      </div>
+    </Dialog>
+
     <Dialog v-model:visible="itemsDlg" header="Sold on a delivery partner" modal :style="{ width: '520px' }" :breakpoints="{ '560px': '96vw' }">
       <div class="form" data-test="items-dlg">
         <p class="muted" style="margin: 0">{{ selected.length }} product(s) ticked.</p>
@@ -661,6 +695,9 @@ onMounted(async () => {
           <div class="field"><label>Size</label><InputText v-model="form.sizeName" maxlength="30" placeholder="Small / Medium / Large" data-test="f-size-name" /></div>
         </div>
         <p class="hint small" style="margin-top:-6px">Products with the same base code show as one tile on the till, with a size picker. The BROWN items sync fills these.</p>
+        <div class="field"><label>Kitchen station <span class="hint">(which printer makes it, e.g. Hot Drink / Cold Drink; empty = by its category)</span></label>
+          <InputText v-model="form.kitchenStation" maxlength="40" list="station-names" placeholder="By category" data-test="f-kitchen-station" />
+        </div>
         <div class="form-2">
           <div class="field"><label>Category</label><Select v-model="form.categoryId" :options="catOptions" option-label="label" filter option-value="id" show-clear placeholder="None" /></div>
           <div class="field"><label>Unit</label><InputText v-model="form.unit" placeholder="pcs, kg, box…" /></div>

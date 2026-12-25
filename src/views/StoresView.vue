@@ -65,7 +65,6 @@ const stationCats = (st: Station) => categories.value.map((c) => ({ ...c, label:
 
 async function save() {
   if (form.printKitchen && form.kitchenStations.some((st) => !st.name.trim())) return notify.error('Give every kitchen station a name');
-  if (form.printKitchen && form.kitchenStations.some((st) => !st.categoryIds.length)) return notify.error('Choose the categories of every kitchen station (or remove it)');
   saving.value = true;
   try {
     const body = {
@@ -198,10 +197,10 @@ onMounted(() => {
           <template v-else>
             <div v-for="(st, i) in form.kitchenStations" :key="st.id" class="station">
               <InputText v-model="st.name" maxlength="30" placeholder="Station name, e.g. Bar" class="st-name" />
-              <MultiSelect v-model="st.categoryIds" :options="stationCats(st)" option-label="label" option-value="id" option-disabled="disabled" display="chip" filter placeholder="Categories it prepares" class="st-cats" />
+              <MultiSelect v-model="st.categoryIds" :options="stationCats(st)" option-label="label" option-value="id" option-disabled="disabled" display="chip" filter placeholder="Categories it prepares (optional)" class="st-cats" />
               <Button icon="pi pi-trash" text rounded severity="secondary" aria-label="Remove station" @click="form.kitchenStations.splice(i, 1)" />
             </div>
-            <span class="hint">Each station gets a ticket with only its items (sub-categories included). Items in no station are not printed. Each till chooses the printer of each station on the POS (Printers).</span>
+            <span class="hint">Each station gets a ticket with only its items: products whose <b>Kitchen station</b> (Products) has this name, else their category (sub-categories included). A station may have no categories, e.g. Hot Drink and Cold Drink set per product. Items in no station are not printed. Each station's printer is set on the Printers page.</span>
           </template>
         </div>
         <span class="hint">Each till chooses its receipt and kitchen printers on the POS (Printers). Without QZ Tray on the till, slips use the browser's printing.</span>
