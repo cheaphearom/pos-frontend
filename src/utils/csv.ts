@@ -14,3 +14,31 @@ export function downloadCsv(filename: string, columns: { key: string; label: str
   a.click();
   URL.revokeObjectURL(a.href);
 }
+
+/**
+ * Read CSV text (RFC 4180: quoted fields may hold commas, "" and line breaks) into rows of { header: value }.
+ * A leading byte-order mark and blank lines are skipped; header names are trimmed.
+ */
+export function parseCsv(text: string): Record<string, string>[] {
+  const s = text.replace(/^\uFEFF/, '');
+  const table: string[][] = [];
+  let row: string[] = [], cell = '', quoted = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (s[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+      } else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && s[i + 1] === '\n') i++;
+      row.push(cell); table.push(row); row = []; cell = '';
+    } else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); table.push(row); }
+  const rows = table.filter((r) => r.some((c) => c.trim() !== ''));
+  if (!rows.length) return [];
+  const head = rows[0].map((h) => h.trim());
+  return rows.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ''])));
+}

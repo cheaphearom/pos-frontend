@@ -5,6 +5,7 @@
 import { computed, reactive, ref } from 'vue';
 import { api } from '@/api/client';
 import { useNotify } from '@/composables/useNotify';
+import { parseCsv } from '@/utils/csv';
 
 type State = 'new' | 'changed' | 'same' | 'conflict';
 interface Row {
@@ -20,8 +21,39 @@ const visible = defineModel<boolean>('visible', { required: true });
 const emit = defineEmits<{ synced: [] }>();
 const notify = useNotify();
 
-const f = reactive({ mode: 'api' as 'api' | 'paste', apiUrl: '', devKid: '', username: '', dataEnc: '', action: 'C', pasted: '' });
+const f = reactive({ mode: 'api' as 'api' | 'paste' | 'file', apiUrl: '', devKid: '', username: '', dataEnc: '', action: 'C', pasted: '' });
 const defaultUrl = ref('');
+/** Upload: a BROWN outlet export (.csv, e.g. gebes_outlet.csv) or a saved store list response (.json) */
+const file = ref<{ name: string; response: unknown; outlets: number } | null>(null);
+const FILE_COLS = ['idoutlet', 'bc_outlet_no', 'name', 'phone', 'address', 'zone_id', 'status'];
+
+/** A BROWN outlet CSV as the store list response the sync reads: { code: "100", result: { items: [...] } } */
+function outletsFromCsv(text: string) {
+  const rows = parseCsv(text);
+  const missing = ['idoutlet', 'bc_outlet_no', 'name'].filter((c) => rows.length && !(c in rows[0]));
+  if (!rows.length) throw new Error('The CSV file has no rows.');
+  if (missing.length) throw new Error(`The CSV file has no ${missing.join(', ')} column. Export the BROWN outlet table (gebes_outlet) with its header row.`);
+  const items = rows.filter((r) => r.idoutlet?.trim()).map((r) => Object.fromEntries(FILE_COLS.map((c) => [c, (r[c] ?? '').trim()])));
+  return { code: '100', result: { items } };
+}
+async function onFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const picked = input.files?.[0];
+  input.value = '';
+  if (!picked) return;
+  error.value = '';
+  file.value = null;
+  try {
+    const text = await picked.text();
+    const response: any = /\.csv$/i.test(picked.name) || !/^\s*[\[{]/.test(text) ? outletsFromCsv(text) : JSON.parse(text);
+    const list = response?.result?.items ?? response?.result ?? response?.items;
+    const outlets = Array.isArray(list) ? list.length : 0;
+    if (!outlets) throw new Error('No outlets found in the file.');
+    file.value = { name: picked.name, response, outlets };
+  } catch (err: any) {
+    error.value = err instanceof SyntaxError ? 'That .json file is not a whole store list response.' : err?.message ?? String(err);
+  }
+}
 const busy = ref(false);
 const error = ref('');
 const rows = ref<Row[] | null>(null);
@@ -66,6 +98,10 @@ function onShow() {
   if (!defaultUrl.value) api.get<{ storesUrl?: string }>('/stores/brown-sync/settings').then((r) => (defaultUrl.value = r.storesUrl ?? '')).catch(() => {});
 }
 function source(): Record<string, unknown> | null {
+  if (f.mode === 'file') {
+    if (!file.value) { error.value = 'Choose a .csv or .json file first.'; return null; }
+    return { response: file.value.response };
+  }
   if (f.mode === 'paste') {
     try { return { response: JSON.parse(f.pasted) }; } catch { error.value = 'That is not the whole response: it must start with { and end with } (copy it again from Postman).'; return null; }
   }
@@ -113,7 +149,7 @@ function back() {
   <Dialog v-model:visible="visible" header="Sync stores from BROWN" modal :style="{ width: rows ? '980px' : '560px' }" :breakpoints="{ '1020px': '96vw' }" @show="onShow">
     <form v-if="!rows" class="form" data-test="bs-form" @submit.prevent="preview">
       <div class="small muted">Reads the BROWN store list and shows what would change before anything is saved. Each BROWN outlet is matched by its <b>idoutlet</b> (the store's BROWN id); <b>bc_outlet_no</b> becomes the store code. Status 3 = open, 2 and 1 = closed; zone_id 24 = "Zone 24".</div>
-      <SelectButton v-model="f.mode" :options="[{ l: 'From the BROWN API', v: 'api' }, { l: 'Paste a response', v: 'paste' }]" option-label="l" option-value="v" :allow-empty="false" />
+      <SelectButton v-model="f.mode" :options="[{ l: 'From the BROWN API', v: 'api' }, { l: 'Paste a response', v: 'paste' }, { l: 'Upload a file', v: 'file' }]" data-test="bs-mode" option-label="l" option-value="v" :allow-empty="false" />
       <template v-if="f.mode === 'api'">
         <div class="field">
           <label>API URL <span class="hint">(optional)</span></label>
@@ -128,6 +164,16 @@ function back() {
         </div>
         <span class="hint">Sent as { dev_kid, username, datas: { data_encryption, action } }. Nothing here is saved: type it each time.</span>
       </template>
+      <div v-else-if="f.mode === 'file'" class="field">
+        <label>Outlet file *</label>
+        <div class="row" style="gap: 10px; align-items: center">
+          <Button type="button" label="Choose .csv or .json" icon="pi pi-upload" outlined size="small" data-test="bs-file-pick" @click="($refs.fileInput as HTMLInputElement).click()" />
+          <span v-if="file" class="small" data-test="bs-file"><b>{{ file.name }}</b> · {{ file.outlets }} outlets</span>
+          <span v-else class="small muted">No file chosen</span>
+        </div>
+        <input ref="fileInput" type="file" accept=".csv,.json,text/csv,application/json" hidden data-test="bs-file-input" @change="onFile" />
+        <span class="hint">A BROWN outlet export (.csv such as gebes_outlet.csv, with the columns idoutlet, bc_outlet_no, name, phone, address, zone_id, status), or a saved store list response (.json). Only those columns are sent.</span>
+      </div>
       <div v-else class="field">
         <label>Store list response *</label>
         <Textarea v-model="f.pasted" required rows="8" spellcheck="false" class="mono small" data-test="bs-paste" placeholder='Paste the whole Postman response: { "code": "100", "name": "Success", "description": "C31", "result": [ ... ] }' />
