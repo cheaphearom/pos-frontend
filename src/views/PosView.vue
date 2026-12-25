@@ -119,20 +119,16 @@ const sameOptions = (a?: ChosenOption[], b?: ChosenOption[]) => (a ?? []).map((x
 const activePartners = computed(() => catalog.partners.value.filter((p) => p.isActive && p.available !== false));
 /** The partner does not sell this product in this store's group */
 const notOnPartner = (p: CatalogItem, partnerId = cart.partner?.id) => !!partnerId && !!p.partnerUnlisted?.includes(partnerId);
-/** Online / BROWN App order in the cart: priced with BROWN APP (the server's rule) */
-const appOrder = computed(() => !cart.partner && !!cart.onlineOrderId);
 /**
  * The product as this cart sells it (the server's rule). Partner order: DP-P's price and size / option prices (the
- * same for every partner and store). Online order: BROWN APP's. A product without one, and every other sale: the
- * store's walk-in price (its price group, ALL-P, normal price).
+ * same for every partner and store). A product without one, and every other sale (BROWN App and online orders too):
+ * the store's walk-in price (its price group, ALL-P, normal price).
  */
 function forPartner(p: CatalogItem, partnerId = cart.partner?.id): CatalogItem {
-  const pp = partnerId ? p.partnerPrice : appOrder.value ? p.appPrice : null;
+  const pp = partnerId ? p.partnerPrice : null;
   if (!pp) return p;
   return { ...p, price: pp.price ?? p.price, optionPrices: partnerOptions(p.optionPrices, pp.optionPrices) };
 }
-// an online order has its own prices: price the cart again when it changes
-watch(appOrder, (t, was) => { if (t !== was) repriceCart(); });
 /** An option's price for the product (its own row, else the option's normal price; kept as it was when not offered) */
 function optionPriceFor(item: CatalogItem, o: ChosenOption) {
   const rows = item.optionPrices ?? [];
@@ -477,7 +473,7 @@ const tiles = computed<Tile[]>(() => {
   }
   return out;
 });
-const tilePrice = (p: CatalogItem) => Number(cart.partner || appOrder.value ? forPartner(p).price : p.price);
+const tilePrice = (p: CatalogItem) => Number(cart.partner ? forPartner(p).price : p.price);
 /** The tile's name: the drink's name without its size (Khmer screen: the Khmer name) */
 const tileName = (t: Tile) => localName({ name: t.p.baseName || t.p.name, nameKm: (t.p as any).nameKm });
 function tilePriceText(t: Tile) {

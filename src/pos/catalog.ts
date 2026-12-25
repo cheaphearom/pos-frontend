@@ -35,11 +35,9 @@ export interface CatalogItem {
   partnerSoldOut?: boolean;
   /** Delivery partners that do not sell it in this store's group (hidden on their orders) */
   partnerUnlisted?: string[];
-  /** Online / BROWN App orders: the BROWN APP price, the same way */
-  appPrice?: ChannelPrice | null;
 }
 
-/** A product's price in DP-P or BROWN APP (the same in every store) */
+/** A product's price in DP-P (the same in every store) */
 export interface ChannelPrice { price: string | null; optionPrices: OwnOption[] }
 
 /** A delivery partner (Grab, foodpanda...) the cashier can take orders for */

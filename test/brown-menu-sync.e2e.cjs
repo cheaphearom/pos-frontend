@@ -32,14 +32,14 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
     ] }] },
   ] } }, null, 1);
   const pgs = await api('GET', '/price-groups');
-  const app = pgs.find((g) => g.kind === 'APP');
+  const app = pgs.find((g) => g.kind === 'PARTNER'); // DP-P: prices only, no store list changes
 
   // 1. open the popup
   await p.goto(W + '/products'); await p.waitForTimeout(900);
   await p.click('[data-test=brown-sync-open]');
   await p.waitForSelector('[data-test=bm-form]');
   ok(await p.locator('[data-test=bm-group]').isVisible(), 'the popup asks for a price group');
-  // pick BROWN APP (no store lists change)
+  // pick DP-P (no store lists change)
   await p.click('[data-test=bm-group]');
   await p.locator('.p-select-option', { hasText: app.code }).first().click();
   await p.fill('[data-test=bm-paste]', menu(3));
@@ -51,7 +51,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   const rows = await p.locator('[data-test=bm-price]').count();
   ok(rows === 2, `preview lists 2 prices (${rows})`);
   ok((await p.locator('[data-test=bm-review]').innerText()).includes('not set'), 'new prices show "not set" as the price now');
-  ok((await p.locator('[data-test=bm-review]').innerText()).includes('none'), 'BROWN APP: sold in no store list');
+  ok((await p.locator('[data-test=bm-review]').innerText()).includes('none'), 'DP-P: sold in no store list');
   if (OUT) { await p.waitForTimeout(600); await p.screenshot({ path: OUT + 'brown-menu-sync-preview.png' }); }
   const before = await api('GET', `/products?search=${encodeURIComponent(A)}`);
   ok(!(before.data ?? before).some((x) => x.sku === A), 'the preview saved nothing');

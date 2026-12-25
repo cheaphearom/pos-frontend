@@ -34,7 +34,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await p.locator('[data-test=pg-new]').click(); await p.fill('#pg-code', 'P' + String(Date.now()).slice(-5)); await p.fill('#pg-name', pgName);
   await p.locator('[data-test=pg-save]').click(); await p.waitForTimeout(800);
   ok(await p.locator('[data-test=pg-table] tr', { hasText: pgName }).count() === 1, `price group "${pgName}" created`);
-  ok(await p.locator('[data-test=pg-table] tr', { hasText: 'BROWN APP' }).count() === 1, 'BROWN APP is listed');
+  ok(await p.locator('[data-test=pg-table] tr', { hasText: 'BROWN APP' }).count() === 0, 'there is no BROWN APP price group');
   await shot('sg-1-price-groups');
   await p.goto(W + '/store-groups'); await p.waitForTimeout(800);
   await p.locator('[data-test=group-new]').click(); await p.fill('#g-code', 'T' + String(Date.now()).slice(-5)); await p.fill('#g-name', name); await p.fill('#g-note', 'Test stores');
@@ -51,7 +51,7 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   await p.locator('.p-datatable-tbody tr', { hasText: 'Mineral Water' }).first().locator('td').nth(2).click(); await p.waitForTimeout(1200);
   await p.locator('[data-test=sec-prices]').click(); await p.waitForTimeout(800);
   const rows = p.locator('[data-test=group-price-row]');
-  ok(await rows.count() >= 4, `product screen lists the price groups, BROWN APP too (${await rows.count()})`);
+  ok(await rows.count() >= 3, `product screen lists the price groups: ALL-P, DP-P and walk-in ones (${await rows.count()})`);
   const row = rows.filter({ hasText: pgName });
   ok((await row.innerText()).includes(name), 'the row shows the store group using it');
   await row.locator('input').first().fill('0.95'); await row.locator('input').first().press('Tab');

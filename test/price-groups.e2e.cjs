@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Chea Phearom. All rights reserved.
 // Proprietary and confidential: see the LICENSE file.
 // Browser test: shared price groups.
-//  - Price groups: ALL-P, DP-P and BROWN APP listed, no delete button on them
-//  - Store groups: the price group select offers walk-in ones and ALL-P (not DP-P / BROWN APP)
+//  - Price groups: ALL-P and DP-P listed (no BROWN APP: app orders use the store's price), no delete button on them
+//  - Store groups: the price group select offers walk-in ones and ALL-P (not DP-P)
 //  - Stores: tick the delivery partners a store sells on; the POS catalogue follows
 // Needs: seed data, API on :3000, vite preview on :4173, Playwright. Puts PP01's partners back.
 const { chromium } = require('playwright');
@@ -28,11 +28,12 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
 
   // 1. Price groups page
   await p.goto(W + '/price-groups'); await p.waitForTimeout(900);
-  for (const [code, label] of [['ALL-P', 'All stores'], ['DP-P', 'Delivery partners'], ['APP', 'BROWN App']]) {
+  for (const [code, label] of [['ALL-P', 'All stores'], ['DP-P', 'Delivery partners']]) {
     const row = p.locator('[data-test=pg-table] tr', { hasText: code }).first();
     ok(await row.count() === 1 && (await row.innerText()).includes(label), `${code} listed with the tag "${label}"`);
     ok(await row.locator('button[aria-label^="Delete"]').count() === 0, `${code} has no delete button`);
   }
+  ok(await p.locator('[data-test=pg-table] tr', { hasText: 'BROWN App' }).count() === 0, 'there is no BROWN APP price group');
   await shot('pg-1-price-groups');
 
   // 2. Store groups: the select offers walk-in price groups and ALL-P only

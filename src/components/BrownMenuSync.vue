@@ -9,7 +9,7 @@ import { api } from '@/api/client';
 import { useNotify } from '@/composables/useNotify';
 import { money } from '@/utils/format';
 
-interface PriceGroup { id: string; code: string; name: string; kind: 'STORE' | 'ALL' | 'PARTNER' | 'APP'; stores: number }
+interface PriceGroup { id: string; code: string; name: string; kind: 'STORE' | 'ALL' | 'PARTNER'; stores: number }
 interface Result {
   preview: boolean;
   priceGroup: { id: string; code: string; name: string; kind: string };
@@ -29,7 +29,6 @@ const KIND_NOTE: Record<PriceGroup['kind'], string> = {
   STORE: 'walk-in prices of its store groups',
   ALL: 'stores with no store group, and the fallback',
   PARTNER: 'delivery partner orders, every store',
-  APP: 'BROWN App orders, every store',
 };
 const groups = ref<PriceGroup[]>([]);
 const f = reactive({ priceGroupId: null as string | null, pasted: '' });
