@@ -448,6 +448,57 @@ const results = computed(() => {
   const r = catalog.search(search.value, filterIds.value, cart.partner ? 120 : 60);
   return cart.partner ? r.filter((p) => !notOnPartner(p)).slice(0, 60) : r;
 });
+
+// ───────────── Sizes of one drink: one tile with a size picker ─────────────
+const SIZE_ORDER: Record<string, number> = { small: 1, medium: 2, large: 3 };
+const sizeRank = (p: CatalogItem) => SIZE_ORDER[(p.sizeName ?? '').toLowerCase()] ?? 9;
+/** Every size sold here, by base code (hidden ones for this delivery partner left out) */
+const sizesByBase = computed(() => {
+  const map = new Map<string, CatalogItem[]>();
+  for (const p of catalog.items.value) {
+    if (!p.baseCode || !p.isActive || notOnPartner(p)) continue;
+    const list = map.get(p.baseCode);
+    if (list) list.push(p); else map.set(p.baseCode, [p]);
+  }
+  for (const list of map.values()) list.sort((a, b) => sizeRank(a) - sizeRank(b) || a.sku.localeCompare(b.sku));
+  return map;
+});
+type Tile = { key: string; p: CatalogItem; sizes: CatalogItem[] };
+/** The product tiles: the sizes of one drink become one tile, where the first of them is found */
+const tiles = computed<Tile[]>(() => {
+  const out: Tile[] = [];
+  const seen = new Set<string>();
+  for (const p of results.value) {
+    const sizes = p.baseCode ? sizesByBase.value.get(p.baseCode) ?? [p] : [p];
+    if (sizes.length < 2) { out.push({ key: p.id, p, sizes: [p] }); continue; }
+    if (seen.has(p.baseCode!)) continue;
+    seen.add(p.baseCode!);
+    out.push({ key: 'base:' + p.baseCode, p: sizes[0], sizes });
+  }
+  return out;
+});
+const tilePrice = (p: CatalogItem) => Number(cart.partner || appOrder.value ? forPartner(p).price : p.price);
+/** The tile's name: the drink's name without its size (Khmer screen: the Khmer name) */
+const tileName = (t: Tile) => localName({ name: t.p.baseName || t.p.name, nameKm: (t.p as any).nameKm });
+function tilePriceText(t: Tile) {
+  if (t.sizes.length < 2) return m(tilePrice(t.p));
+  const prices = t.sizes.filter((s) => !(cart.partner && s.partnerSoldOut)).map(tilePrice);
+  if (!prices.length) return 'Not for delivery';
+  const lo = Math.min(...prices), hi = Math.max(...prices);
+  return lo === hi ? m(lo) : `${m(lo)} – ${m(hi)}`;
+}
+const sizeDlg = ref(false);
+const sizeTile = ref<Tile | null>(null);
+function tapTile(t: Tile) {
+  if (t.sizes.length < 2) { addProduct(t.p); focusSearch(); return; }
+  sizeTile.value = t;
+  sizeDlg.value = true;
+}
+function pickSize(p: CatalogItem) {
+  sizeDlg.value = false;
+  addProduct(p);
+  focusSearch();
+}
 const selected = ref(-1);
 const focusSearch = () => nextTick(() => searchEl.value?.focus());
 // On-screen keyboard for tills without a keyboard: types into the search box
@@ -518,7 +569,9 @@ function onSearchEnter() {
   const mult = /^(\d+(?:\.\d+)?)\*(.+)$/.exec(raw);
   const q = mult ? Number(mult[1]) : 1;
   const code = mult ? mult[2] : raw;
-  const hit = catalog.findCode(code) ?? (results.value.length === 1 ? results.value[0] : undefined);
+  const one = tiles.value.length === 1 ? tiles.value[0] : undefined;
+  if (!catalog.findCode(code) && one && one.sizes.length > 1) { tapTile(one); search.value = ''; return; } // the size picker
+  const hit = catalog.findCode(code) ?? one?.p;
   if (hit) {
     addProduct(hit, q);
     search.value = '';
@@ -962,7 +1015,7 @@ const shiftPadValue = computed<number | null>({
   set: (v) => (shiftField.value === 'usd' ? (openingCash.value = v ?? 0) : (openingKhr.value = v ?? 0)),
 });
 /** A popup is open: keyboard shortcuts pause, and the big keyboard under the products hides (popups have their own pad). */
-const anyDialogOpen = computed(() => partnerDlg.value || discardDlg.value || discardApprDlg.value || tableDlg.value || onlineDlg.value || optDlg.value || payment.value || receiptDlg.value || custDlg.value || discDlg.value || lineDlg.value || shiftDlg.value || heldDlg.value || !!heldDetail.value || transferDlg.value || voidHeldDlg.value || voidHeldApprDlg.value || splitDlg.value || queueDlg.value || cashDlg.value || xDlg.value || cashApprDlg.value || approvalDlg.value || sellDlg.value || actDlg.value || topDlg.value || closeDlg.value);
+const anyDialogOpen = computed(() => partnerDlg.value || discardDlg.value || discardApprDlg.value || tableDlg.value || onlineDlg.value || optDlg.value || sizeDlg.value || payment.value || receiptDlg.value || custDlg.value || discDlg.value || lineDlg.value || shiftDlg.value || heldDlg.value || !!heldDetail.value || transferDlg.value || voidHeldDlg.value || voidHeldApprDlg.value || splitDlg.value || queueDlg.value || cashDlg.value || xDlg.value || cashApprDlg.value || approvalDlg.value || sellDlg.value || actDlg.value || topDlg.value || closeDlg.value);
 // Line edit on a touchscreen: the pad fills the box chosen (quantity or discount)
 const lineField = ref<'qty' | 'disc'>('qty');
 const linePadValue = computed<number | null>({
@@ -1698,15 +1751,17 @@ async function logout() {
           <button v-for="c in subCats" :key="c.id" class="chip" :class="{ on: subCategory === c.id }" @click="subCategory = subCategory === c.id ? null : c.id"><img v-if="tabIcon(c, subCategory === c.id)" class="chip-ic" :src="tabIcon(c, subCategory === c.id)!" alt="" @error="badIcons.add(tabIcon(c, subCategory === c.id)!)" />{{ localName(c) }}</button>
         </div>
         <div class="tiles" @scroll.passive="kbOpen = false" @touchmove.passive="kbOpen = false">
-          <button v-for="p in results" :key="p.id" class="tile" :class="{ out: p.trackStock && Number(p.stock) <= 0, pout: cart.partner && p.partnerSoldOut }" :data-test="cart.partner && p.partnerSoldOut ? 'tile-partner-out' : undefined" :style="{ '--cat': catColor(p.categoryId) }" @click="addProduct(p); focusSearch()">
-            <img v-if="p.imageUrl && !badImg.has(p.imageUrl)" :src="p.imageUrl" alt="" class="tile-img" loading="lazy" @error="badImg.add(p.imageUrl!)" />
-            <span v-else class="tile-ini" aria-hidden="true" :data-ini="initials(localName(p as any))" />
-            <span class="name">{{ localName(p as any) }}<i v-if="p.modifierGroupIds?.length" class="pi pi-sliders-h opt-mark" v-tooltip="'Has options'" /></span>
-            <span v-if="cart.partner && p.partnerSoldOut" class="price">Not for delivery</span>
-            <span v-else class="price">{{ m(cart.partner || appOrder ? forPartner(p).price : p.price) }}</span>
+          <button v-for="t in tiles" :key="t.key" class="tile" :class="{ out: t.sizes.every((s) => s.trackStock && Number(s.stock) <= 0), pout: cart.partner && t.sizes.every((s) => s.partnerSoldOut) }" :data-test="cart.partner && t.sizes.every((s) => s.partnerSoldOut) ? 'tile-partner-out' : t.sizes.length > 1 ? 'tile-sizes' : undefined" :style="{ '--cat': catColor(t.p.categoryId) }" @click="tapTile(t)">
+            <img v-if="t.p.imageUrl && !badImg.has(t.p.imageUrl)" :src="t.p.imageUrl" alt="" class="tile-img" loading="lazy" @error="badImg.add(t.p.imageUrl!)" />
+            <span v-else class="tile-ini" aria-hidden="true" :data-ini="initials(tileName(t))" />
+            <span class="name">{{ tileName(t) }}<i v-if="t.p.modifierGroupIds?.length" class="pi pi-sliders-h opt-mark" v-tooltip="'Has options'" /></span>
+            <span v-if="t.sizes.length > 1" class="sizes" data-test="tile-size-count">{{ t.sizes.map((s) => (s.sizeName ?? s.sku).charAt(0)).join(' · ') }}</span>
+            <span v-else-if="t.p.baseName && t.p.sizeName" class="sizes" data-test="tile-size">{{ t.p.sizeName }}</span>
+            <span v-if="cart.partner && t.sizes.every((s) => s.partnerSoldOut)" class="price">Not for delivery</span>
+            <span v-else class="price">{{ tilePriceText(t) }}</span>
             <span class="meta">
-              <span class="mono">{{ p.sku }}</span>
-              <span v-if="p.trackStock" class="stock" :class="{ neg: Number(p.stock) <= 0, low: Number(p.stock) > 0 && Number(p.stock) <= 5 }">{{ qty(p.stock) }} {{ p.unit }}</span>
+              <span class="mono">{{ t.sizes.length > 1 ? t.p.baseCode : t.p.sku }}</span>
+              <span v-if="t.sizes.length === 1 && t.p.trackStock" class="stock" :class="{ neg: Number(t.p.stock) <= 0, low: Number(t.p.stock) > 0 && Number(t.p.stock) <= 5 }">{{ qty(t.p.stock) }} {{ t.p.unit }}</span>
             </span>
           </button>
           <div v-if="!results.length && catalog.items.value.length && search.trim()" class="empty">
@@ -1845,6 +1900,15 @@ async function logout() {
         @update:model-value="kbWrite" @enter="kbEnter" @close="kbClose" />
     </Teleport>
 
+    <Dialog v-model:visible="sizeDlg" :header="sizeTile ? tileName(sizeTile) : 'Size'" modal :style="{ width: '440px' }" :breakpoints="{ '480px': '96vw' }" @hide="focusSearch">
+      <div v-if="sizeTile" class="size-pick" data-test="size-picker">
+        <button v-for="s in sizeTile.sizes" :key="s.id" class="size-btn" :disabled="!!(cart.partner && s.partnerSoldOut)" :class="{ out: s.trackStock && Number(s.stock) <= 0 }" :data-test="'size-' + (s.sizeName ?? s.sku).toLowerCase()" @click="pickSize(s)">
+          <span class="size-name">{{ s.sizeName ?? s.sku }}</span>
+          <span class="size-price">{{ cart.partner && s.partnerSoldOut ? 'Not for delivery' : m(tilePrice(s)) }}</span>
+          <span class="mono muted small">{{ s.sku }}<template v-if="s.trackStock"> · {{ qty(s.stock) }} {{ s.unit }}</template></span>
+        </button>
+      </div>
+    </Dialog>
     <PosOptions v-model:visible="optDlg" :product="optProduct" :groups="optGroupsFor" :currency="cur" @add="onOptionsChosen" />
     <PosPayment v-model:visible="payment" :parts="payParts" :amount-due="amountDue" :currency="cur" :busy="paying" :store-id="app.currentStoreId!" :khqr-enabled="!!(store as any)?.khqrAccountId" :wallet-card="cart.wallet" :voucher="cart.voucher" :khr-rate="khrRate" :partner="cart.partner" @pay="complete" @progress="payProgress = $event" />
 
@@ -2449,6 +2513,14 @@ async function logout() {
 .tile:active { transform: scale(.97); }
 .tile:focus-visible { outline: 3px solid color-mix(in srgb, var(--p-primary-color) 45%, transparent); outline-offset: 2px; }
 .tile.out { opacity: .6; }
+.tile .sizes { font-size: 11px; font-weight: 700; letter-spacing: .04em; color: var(--cat); text-transform: uppercase; }
+.size-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.size-btn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.size-btn:hover:not(:disabled) { border-color: var(--p-primary-color); box-shadow: var(--shadow); }
+.size-btn:disabled { opacity: .45; cursor: not-allowed; }
+.size-btn.out { opacity: .6; }
+.size-name { font-weight: 750; font-size: 16px; }
+.size-price { font-weight: 800; font-size: 18px; }
 .tile-ini::before { content: attr(data-ini); }
 .tile-ini { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 14px; color: var(--cat); background: color-mix(in srgb, var(--cat) 14%, transparent); }
 .tile .name { font-weight: 650; line-height: 1.25; flex: 1; }

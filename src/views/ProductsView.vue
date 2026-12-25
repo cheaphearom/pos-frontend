@@ -180,7 +180,7 @@ async function toggleListed(p: Product, on: boolean) {
 }
 
 const cur = computed(() => app.currentStore?.currency ?? 'USD');
-const empty = () => ({ id: '', sku: '', barcode: '', name: '', nameKm: '', description: '', categoryId: null as string | null, unit: 'pcs', costPrice: 0, sellPrice: 0, taxable: true, trackStock: true, isActive: true, imageUrl: '', modifierGroupIds: [] as string[], isIngredient: false, onlineAvailable: false, madeInHouse: false, batchYield: 1, shelfLifeHours: null as number | null });
+const empty = () => ({ id: '', sku: '', barcode: '', name: '', nameKm: '', baseCode: '', baseName: '', sizeName: '', description: '', categoryId: null as string | null, unit: 'pcs', costPrice: 0, sellPrice: 0, taxable: true, trackStock: true, isActive: true, imageUrl: '', modifierGroupIds: [] as string[], isIngredient: false, onlineAvailable: false, madeInHouse: false, batchYield: 1, shelfLifeHours: null as number | null });
 const pack = reactive({ size: null as number | null, price: null as number | null });
 function applyPack() {
   if (pack.size && pack.price !== null) form.costPrice = Math.round((pack.price / pack.size) * 1e6) / 1e6;
@@ -382,7 +382,7 @@ async function edit(p: Product) {
     .catch((e) => notify.error(e))
     .finally(() => (loadingStores.value = false));
   Object.assign(form, {
-    ...empty(), ...p, barcode: p.barcode ?? '', nameKm: (p as any).nameKm ?? '', description: p.description ?? '', costPrice: Number(p.costPrice), sellPrice: Number(p.sellPrice),
+    ...empty(), ...p, barcode: p.barcode ?? '', nameKm: (p as any).nameKm ?? '', baseCode: (p as any).baseCode ?? '', baseName: (p as any).baseName ?? '', sizeName: (p as any).sizeName ?? '', description: p.description ?? '', costPrice: Number(p.costPrice), sellPrice: Number(p.sellPrice),
     imageUrl: (p as any).imageUrl ?? '', modifierGroupIds: ((p as any).modifierGroups ?? []).map((m: any) => m.groupId),
     isIngredient: !!(p as any).isIngredient,
     onlineAvailable: !!(p as any).onlineAvailable,
@@ -401,7 +401,7 @@ async function save() {
   try {
     // Only the form's own fields: the edited product also carries createdAt, category, price, stock...
     const { id, ...body } = Object.fromEntries(Object.keys(empty()).map((k) => [k, (form as any)[k]])) as ReturnType<typeof empty>;
-    const payload = { ...body, barcode: body.barcode || undefined, description: body.description || undefined, nameKm: body.nameKm.trim() || null, categoryId: body.categoryId || undefined, imageUrl: photo.file ? undefined : body.imageUrl || null };
+    const payload = { ...body, barcode: body.barcode || undefined, description: body.description || undefined, nameKm: body.nameKm.trim() || null, baseCode: body.baseCode.trim() || null, baseName: body.baseName.trim() || null, sizeName: body.sizeName.trim() || null, categoryId: body.categoryId || undefined, imageUrl: photo.file ? undefined : body.imageUrl || null };
     let pid = id;
     if (id) {
       await api.patch(`/products/${id}`, payload);
@@ -509,7 +509,7 @@ onMounted(async () => {
                   <Tag v-if="data.modifierGroups?.length" :value="`${data.modifierGroups.length} options`" severity="info" />
                   <Tag v-for="t in notOnTags(data)" :key="t.id" :value="`not on ${t.code}`" severity="warn" class="noton" v-tooltip.top="`Not sold on ${t.code} in: ${t.groups.join(', ')}`" data-test="not-on-tag" />
                 </div>
-                <div class="small muted"><span class="mono">{{ data.sku }}</span><template v-if="data.barcode"> · <span class="mono">{{ data.barcode }}</span></template><template v-if="data.nameKm"> · {{ data.nameKm }}</template></div>
+                <div class="small muted"><span class="mono">{{ data.sku }}</span><template v-if="data.barcode"> · <span class="mono">{{ data.barcode }}</span></template><template v-if="data.nameKm"> · {{ data.nameKm }}</template><template v-if="data.sizeName"> · <b data-test="row-size">{{ data.sizeName }}</b> of <span class="mono">{{ data.baseCode }}</span></template></div>
               </div>
             </div>
           </template>
@@ -656,6 +656,12 @@ onMounted(async () => {
         </div>
         <div class="field"><label>Name *</label><InputText v-model="form.name" required /></div>
         <div class="field"><label>Khmer name <span class="hint">(shown on the POS, menu and receipt in Khmer)</span></label><InputText v-model="form.nameKm" maxlength="200" placeholder="ឧ. កាហ្វេទឹកដោះគោទឹកកក" /></div>
+        <div class="form-3" data-test="size-fields">
+          <div class="field"><label>Base code <span class="hint">(same for each size)</span></label><InputText v-model="form.baseCode" maxlength="50" placeholder="e.g. FD-0836" data-test="f-base-code" /></div>
+          <div class="field"><label>Tile name</label><InputText v-model="form.baseName" maxlength="200" placeholder="e.g. Pidor Coffee Frappe" data-test="f-base-name" /></div>
+          <div class="field"><label>Size</label><InputText v-model="form.sizeName" maxlength="30" placeholder="Small / Medium / Large" data-test="f-size-name" /></div>
+        </div>
+        <p class="hint small" style="margin-top:-6px">Products with the same base code show as one tile on the till, with a size picker. The BROWN items sync fills these.</p>
         <div class="form-2">
           <div class="field"><label>Category</label><Select v-model="form.categoryId" :options="catOptions" option-label="label" filter option-value="id" show-clear placeholder="None" /></div>
           <div class="field"><label>Unit</label><InputText v-model="form.unit" placeholder="pcs, kg, box…" /></div>
@@ -884,4 +890,6 @@ onMounted(async () => {
 .store-pick { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--p-content-border-color); border-radius: 10px; cursor: pointer; font-size: .92rem; }
 .store-pick.on { border-color: var(--p-primary-color); background: color-mix(in srgb, var(--p-primary-color) 8%, transparent); }
 .own-price { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--bg); font-size: .9rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.form-3 { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 12px; }
+@media (max-width: 640px) { .form-3 { grid-template-columns: 1fr; } }
 </style>
