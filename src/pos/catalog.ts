@@ -19,6 +19,12 @@ export interface CatalogItem {
   categoryId: string | null;
   stock: string;
   imageUrl?: string | null;
+  /** Sizes of one drink share a base code (BROWN FD-0836-1S/-2S/-3S): one tile with a size picker */
+  baseCode?: string | null;
+  /** The tile's name for the sizes of the base code */
+  baseName?: string | null;
+  /** This product's size: Small / Medium / Large */
+  sizeName?: string | null;
   /** Drink option groups (Size, Sugar...) in order */
   modifierGroupIds?: string[];
   /** This store's own options and prices for the product (sizes, BROWN options) */
