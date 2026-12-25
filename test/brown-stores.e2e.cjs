@@ -6,6 +6,7 @@
 //  - Preview lists each outlet as New / Changed / Same / Problem and saves nothing
 //  - Sync creates the ticked outlets (bc_outlet_no = code, idoutlet = BROWN id, Zone N, status 3 = open)
 //  - "Paste a response" works without the BROWN API; a renamed outlet then shows as Changed and is updated
+//  - "Upload a file" reads a BROWN outlet CSV (gebes_outlet export, quoted multi-line fields) or a .json response
 // Needs: seed data, API on :3000, vite preview on :4173, Playwright. A fake BROWN server runs on this machine's
 // own address (not localhost, which the POS refuses). The stores it makes are switched off at the end.
 const { chromium } = require('playwright');
@@ -79,12 +80,48 @@ const fake = http.createServer((req, res) => {
   await p.locator('[data-test="bs-sync"]').click(); await p.waitForTimeout(1800);
   ok((await api('GET', '/stores?includeInactive=true')).find((s) => s.id === sA.id).name === 'BROWN E2E renamed', 'A renamed in the POS');
 
+  // upload a BROWN outlet CSV (gebes_outlet export): quoted fields with commas, "" and line breaks; extra columns
+  const C = { id: '61' + Date.now(), code: 'E' + run + 'C' };
+  const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
+  const csv = '\uFEFFidoutlet,idcomapny,zone_id,name,picture,phone,address,other_info,status,bc_outlet_no\r\n'
+    + [A.id, '420161422856602542', '24', q('BROWN E2E CSV renamed'), 'x.jpg', q('081 777 315'), q('#25 st. 57,   Sangkat BKK1,   _,   Cambodia'), q('<p>line one</p>\r\n<p>say "hi"</p>'), '3', A.code].join(',') + '\r\n'
+    + [C.id, '420161422856602542', '27', q('BROWN E2E CSV new'), '', '', q('#20 Street Pastuer,\n Sangkat BKK1,\n Cambodia'), '', '3', C.code].join(',') + '\r\n';
+  await p.keyboard.press('Escape'); await p.waitForTimeout(600);
+  await p.locator('[data-test="sync-stores"]').click(); await p.waitForTimeout(500);
+  const back2 = p.locator('.p-dialog').getByRole('button', { name: 'Back' });
+  if (await back2.isVisible().catch(() => false)) { await back2.click(); await p.waitForTimeout(300); }
+  await p.locator('.p-dialog').getByText('Upload a file').click();
+  await p.setInputFiles('[data-test="bs-file-input"]', { name: 'gebes_outlet.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await p.waitForSelector('[data-test="bs-file"]');
+  ok(/gebes_outlet\.csv.*2 outlets/.test(await p.locator('[data-test="bs-file"]').innerText()), 'the CSV file is read: 2 outlets (quoted line breaks kept inside their cell)');
+  await p.locator('[data-test="bs-preview"]').click(); await p.waitForTimeout(1200);
+  const rowA3 = await p.locator(`[data-test="bs-row-${A.code}"]`).innerText();
+  const rowC = await p.locator(`[data-test="bs-row-${C.code}"]`).innerText();
+  ok(rowA3.includes('Changed') && rowA3.includes('BROWN E2E CSV renamed'), 'CSV: A shows as Changed with the new name');
+  ok(rowC.includes('New') && rowC.includes('Zone 27'), 'CSV: C shows as a new store in Zone 27');
+  await p.locator('[data-test="bs-sync"]').click(); await p.waitForTimeout(1800);
+  const all3 = await api('GET', '/stores?includeInactive=true');
+  const sC = all3.find((s) => s.code === C.code);
+  ok(all3.find((s) => s.id === sA.id).name === 'BROWN E2E CSV renamed' && sC?.externalId === C.id && sC.address === '#20 Street Pastuer, Sangkat BKK1, Cambodia', 'CSV sync: A renamed, C created with its BROWN id and clean address');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(500);
+  // a CSV without the outlet columns is refused in the browser
+  await p.locator('[data-test="sync-stores"]').click(); await p.waitForTimeout(500);
+  const back3 = p.locator('.p-dialog').getByRole('button', { name: 'Back' });
+  if (await back3.isVisible().catch(() => false)) { await back3.click(); await p.waitForTimeout(300); }
+  await p.locator('.p-dialog').getByText('Upload a file').click();
+  await p.setInputFiles('[data-test="bs-file-input"]', { name: 'other.csv', mimeType: 'text/csv', buffer: Buffer.from('sku,name\n1,Latte\n') });
+  await p.waitForTimeout(400);
+  ok(/no idoutlet, bc_outlet_no column/.test(await p.locator('.p-dialog').innerText()), 'a CSV without idoutlet / bc_outlet_no is refused with a clear message');
+  await p.keyboard.press('Escape'); await p.waitForTimeout(400);
+
   // phone width: popup fits
+  await p.locator('[data-test="sync-stores"]').click(); await p.waitForTimeout(500);
   await p.setViewportSize({ width: 390, height: 800 }); await p.waitForTimeout(400);
   const wide = await p.evaluate(() => document.querySelector('.p-dialog').getBoundingClientRect().width);
   ok(wide <= 390, `popup fits a phone (${Math.round(wide)}px)`);
 
-  for (const s of [sA, sB]) if (s) await api('PATCH', `/stores/${s.id}`, { isActive: false });
+  const sC2 = (await api('GET', '/stores?includeInactive=true')).find((s) => s.code === C.code);
+  for (const s of [sA, sB, sC2]) if (s) await api('PATCH', `/stores/${s.id}`, { isActive: false });
   ok(!errors.length, `no page errors ${errors.join(' | ')}`);
   await browser.close(); fake.close();
   console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
