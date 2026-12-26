@@ -1246,7 +1246,7 @@ const printing = ref(false);
 type SlipKind = Slip['kind'];
 
 // Kitchen tickets: one per kitchen station (only its categories), or one with every item when the store has no stations
-type KTicket = { id: string | null; name: string | null; items: any[] };
+type KTicket = { id: string | null; name: string | null; items: any[]; part?: string };
 type Station = { id: string; name: string; categoryIds: string[] };
 const stations = computed<Station[]>(() => ((store.value as any)?.kitchenStations ?? []).filter((st: Station) => st.name?.trim()));
 const slipTickets = ref<KTicket[]>([]);
@@ -1274,10 +1274,27 @@ function stationOf(i: any): string | null {
 }
 function kitchenTicketsFor(sale: any): KTicket[] {
   const items = sale?.items ?? [];
+  if ((store.value as any)?.kitchenPerItem) return perItemTickets(items);
   if (!stations.value.length) return [{ id: null, name: null, items }];
   return stations.value
     .map((st) => ({ id: st.id, name: st.name, items: items.filter((i: any) => stationOf(i) === st.id) }))
     .filter((t) => t.items.length); // a station with nothing to make prints nothing; items in no station are not printed
+}
+/**
+ * One slip per item (each cup), at its station's printer, numbered across the order: 2 Iced Latte + 1 Hot Latte →
+ * Cold Drink prints 1/3 and 2/3, Hot Drink prints 3/3. Items in no station are not printed (and not counted).
+ */
+function perItemTickets(items: any[]): KTicket[] {
+  const units: KTicket[] = [];
+  for (const i of items) {
+    const st = stations.value.length ? stations.value.find((s) => s.id === stationOf(i)) : null;
+    if (stations.value.length && !st) continue;
+    const q = Number(i.quantity);
+    const n = Number.isInteger(q) && q >= 1 ? q : 1; // weighed items stay one slip with their quantity
+    for (let k = 0; k < n; k++) units.push({ id: st?.id ?? null, name: st?.name ?? null, items: [n > 1 || q === 1 ? { ...i, quantity: 1 } : i] });
+  }
+  units.forEach((u, k) => { u.part = `${k + 1}/${units.length}`; });
+  return units;
 }
 /** The slips this store prints after a sale */
 const storeSlips = computed<SlipKind[]>(() => {
@@ -1951,7 +1968,7 @@ async function logout() {
     <div v-if="slipSale" class="slips-offscreen" aria-hidden="true">
       <div ref="slipCustomer" class="slip"><PosReceipt :sale="slipSale" :currency="cur" /></div>
       <div ref="slipCashier" class="slip"><PosReceipt :sale="slipSale" :currency="cur" copy-label="CASHIER COPY" /></div>
-      <div v-for="(t, i) in slipTickets" :key="t.id ?? 'all'" :ref="setKitchenEl(i)" class="slip"><KitchenTicket :sale="{ ...slipSale, items: t.items }" :station="t.name" /></div>
+      <div v-for="(t, i) in slipTickets" :key="i" :ref="setKitchenEl(i)" class="slip"><KitchenTicket :sale="{ ...slipSale, items: t.items }" :station="t.name" :part="t.part" /></div>
     </div>
 
     <!-- Member -->
