@@ -5,7 +5,8 @@ import { localName } from '@/i18n';
 import { dateTime, qty } from '@/utils/format';
 import { optionsText } from '@/utils/modifiers';
 
-defineProps<{ sale: any; station?: string | null }>();
+/** part: one slip per item, e.g. "1/3" = the first of the order's 3 items */
+defineProps<{ sale: any; station?: string | null; part?: string }>();
 const type = (s: any) => (s.partner ? `DELIVERY · ${s.partner.code} #${s.partnerOrderNo}` : s.orderType === 'DINE_IN' ? 'DINE-IN' : s.orderType === 'PICKUP' ? 'PICKUP' : s.orderType === 'DELIVERY' ? 'DELIVERY' : 'TAKEAWAY');
 </script>
 
@@ -13,6 +14,7 @@ const type = (s: any) => (s.partner ? `DELIVERY · ${s.partner.code} #${s.partne
   <div class="kt">
     <div class="head">{{ station ? station.toUpperCase() : 'KITCHEN' }} · {{ sale.store?.name }}</div>
     <div class="no">{{ sale.queueNo || sale.receiptNo }}</div>
+    <div v-if="part" class="part" data-test="kt-part">{{ part.replace('/', ' / ') }}</div>
     <div class="type">{{ type(sale) }}<template v-if="sale.orderType === 'DINE_IN' && sale.tableNo"> · TABLE {{ sale.tableNo }}</template><template v-else-if="sale.orderType === 'TAKEAWAY' && sale.tableNo"> · #{{ sale.tableNo }}</template></div>
     <div class="meta">{{ dateTime(sale.createdAt) }} · {{ sale.cashier?.fullName }}</div>
     <div class="sep" />
@@ -31,6 +33,7 @@ const type = (s: any) => (s.partner ? `DELIVERY · ${s.partner.code} #${s.partne
 .kt { font-family: ui-monospace, Menlo, Consolas, monospace; color: #000; background: #fff; width: 72mm; padding: 2mm 0; font-size: 13px; line-height: 1.35; }
 .head { text-align: center; font-size: 12px; letter-spacing: .08em; }
 .no { text-align: center; font-size: 40px; font-weight: 900; line-height: 1.1; margin: 2mm 0 1mm; }
+.part { text-align: center; font-size: 28px; font-weight: 900; line-height: 1.1; margin: 0 0 2mm; }
 .type { text-align: center; font-size: 18px; font-weight: 900; border: 2px solid #000; padding: 1mm 0; margin: 0 4mm; }
 .meta { text-align: center; font-size: 11px; margin-top: 1mm; }
 .sep { border-top: 1px dashed #000; margin: 2mm 0; }
