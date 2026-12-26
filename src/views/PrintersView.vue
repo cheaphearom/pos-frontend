@@ -136,6 +136,11 @@ const usedFor = (p: Printer) => [
 
 // ── Print app (LOK Print): status, connect code, unlink
 const agentsOf = (storeId: string) => agents.value.filter((a) => a.storeId === storeId);
+/** The same PC name linked twice in a store, one of them offline (install run again): suggest unlinking the old one */
+const dupNames = (storeId: string) => {
+  const list = agentsOf(storeId);
+  return list.some((a) => !a.online && list.some((b) => b !== a && b.name === a.name));
+};
 const ago = (iso: string | null) => {
   if (!iso) return 'never';
   const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
@@ -272,17 +277,21 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
         </div>
 
         <div class="app-line" data-test="print-app">
-          <i class="pi pi-desktop" />
-          <div class="app-list">
-            <span v-if="!agentsOf(g.store.id).length" class="muted" data-test="print-app-none">Print app not connected</span>
-            <span v-for="a in agentsOf(g.store.id)" :key="a.id" class="app" data-test="print-app-agent">
-              <span class="dot" :class="a.online ? 'ok' : 'idle'" />
-              <b>{{ a.name }}</b>
-              <span class="muted small" data-test="print-app-state">{{ a.online ? 'online' : `offline, last seen ${ago(a.lastSeenAt)}` }}<template v-if="a.version"> · v{{ a.version }}</template></span>
-              <Button icon="pi pi-times" text rounded size="small" severity="secondary" :aria-label="`Unlink ${a.name}`" v-tooltip.top="'Unlink'" data-test="print-app-unlink" @click="unlinkApp(a)" />
-            </span>
+          <div class="app-head">
+            <i class="pi pi-desktop" />
+            <b class="small">Print apps<template v-if="agentsOf(g.store.id).length"> ({{ agentsOf(g.store.id).filter((a) => a.online).length }}/{{ agentsOf(g.store.id).length }} online)</template></b>
+            <Button :label="agentsOf(g.store.id).length ? 'Connect another' : 'Connect print app'" icon="pi pi-link" size="small" outlined class="app-connect" data-test="print-app-connect" @click="connectApp(g.store)" />
           </div>
-          <Button :label="agentsOf(g.store.id).length ? 'Connect another' : 'Connect print app'" icon="pi pi-link" size="small" outlined data-test="print-app-connect" @click="connectApp(g.store)" />
+          <span v-if="!agentsOf(g.store.id).length" class="muted small" data-test="print-app-none">Print app not connected</span>
+          <div v-for="a in agentsOf(g.store.id)" :key="a.id" class="app" :class="{ off: !a.online }" data-test="print-app-agent">
+            <span class="dot" :class="a.online ? 'ok' : 'idle'" />
+            <div class="app-main">
+              <b class="app-name">{{ a.name }}</b>
+              <span class="muted small" data-test="print-app-state">{{ a.online ? 'online' : `offline, last seen ${ago(a.lastSeenAt)}` }}<template v-if="a.version"> · v{{ a.version }}</template></span>
+            </div>
+            <Button icon="pi pi-times" text rounded size="small" severity="secondary" :aria-label="`Unlink ${a.name}`" v-tooltip.top="'Unlink'" data-test="print-app-unlink" @click="unlinkApp(a)" />
+          </div>
+          <span v-if="dupNames(g.store.id)" class="small warn-text" data-test="print-app-dup">The same PC is linked twice: unlink the offline one.</span>
         </div>
 
         <div v-if="!g.printers.length" class="empty small muted">No printers yet. The till prints through the browser.</div>
@@ -446,10 +455,15 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
 .sub-field { display: grid; gap: 4px; margin: 0 0 4px 28px; }
 .err { color: var(--bad, #dc2626); }
 .copies { width: 100%; }
-.app-line { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--bg); }
-.app-line > .pi { color: var(--text-2); }
-.app-list { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.app { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.app-line { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--bg); min-width: 0; }
+.app-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.app-head > .pi { color: var(--text-2); }
+.app-connect { margin-left: auto; }
+.app { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--surface, #fff); min-width: 0; }
+.app.off { opacity: .75; }
+.app-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.app-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.warn-text { color: #b45309; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: #9ca3af; }
 .dot.ok { background: #16a34a; box-shadow: 0 0 0 3px color-mix(in srgb, #16a34a 22%, transparent); }
 .dot.bad { background: #dc2626; }
