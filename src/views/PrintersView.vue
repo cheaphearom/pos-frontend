@@ -211,10 +211,19 @@ async function testPrint(p: Printer) {
     await load(true);
   } catch (e) { notify.error(e); } finally { testing.value[p.id] = false; }
 }
+/** Short reason from the print app's error, e.g. "cannot reach 1.2.3.4:9100: i/o timeout" -> "timed out" */
+function shortReason(err: string | null): string {
+  if (!err) return '';
+  const e = err.toLowerCase();
+  if (e.includes('timeout') || e.includes('timed out')) return 'timed out';
+  if (e.includes('refused')) return 'connection refused';
+  if (e.includes('no route') || e.includes('unreachable')) return 'no route to printer';
+  return err.replace(/^cannot reach\s+\S+:\s*/i, '');
+}
 const statusOf = (p: Printer) =>
-  p.reachable === true ? { cls: 'ok', text: 'Reachable' }
-  : p.reachable === false ? { cls: 'bad', text: p.lastError ? `Cannot reach: ${p.lastError}` : 'Cannot reach' }
-  : { cls: 'idle', text: 'Not checked yet' };
+  p.reachable === true ? { cls: 'ok', text: 'Reachable', full: '' }
+  : p.reachable === false ? { cls: 'bad', text: shortReason(p.lastError) ? `Cannot reach (${shortReason(p.lastError)})` : 'Cannot reach', full: p.lastError ?? '' }
+  : { cls: 'idle', text: 'Not checked yet', full: '' };
 
 // ── Print jobs of a store, with reprint
 const jobs = reactive({ open: false, storeId: '', title: '', rows: [] as Job[], loading: false });
@@ -296,13 +305,23 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
 
         <div v-if="!g.printers.length" class="empty small muted">No printers yet. The till prints through the browser.</div>
         <div v-for="p in g.printers" :key="p.id" class="printer" :class="{ off: !p.isActive }" data-test="printer-row">
+          <div class="p-top">
           <span class="p-ico" :class="{ kitchen: p.kitchen && !p.receipts }"><i :class="p.receipts ? 'pi pi-print' : 'pi pi-shop'" /></span>
-          <div class="p-main">
+          <div class="p-head">
             <div class="p-name"><b data-test="printer-name">{{ p.name }}</b> <span v-if="!p.isActive" class="off-tag">off</span></div>
             <div class="p-addr mono" data-test="printer-addr">{{ p.host }}:{{ p.port }}</div>
-            <div class="p-status small" :class="statusOf(p).cls" data-test="printer-status">
-              <span class="dot" :class="statusOf(p).cls" /> {{ statusOf(p).text }}
-              <span v-if="p.lastPrintAt" class="muted"> · last print {{ ago(p.lastPrintAt) }}</span>
+          </div>
+          <div class="p-actions">
+            <Button icon="pi pi-print" text rounded severity="secondary" aria-label="Test print" v-tooltip.top="'Test print'" :loading="testing[p.id]" :disabled="!p.isActive" data-test="printer-test" @click="testPrint(p)" />
+            <ToggleSwitch :model-value="p.isActive" :aria-label="p.isActive ? 'Switch off' : 'Switch on'" v-tooltip.top="p.isActive ? 'On' : 'Off'" data-test="printer-active" @update:model-value="toggleActive(p)" />
+            <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Edit printer" data-test="printer-edit" @click="openPrinter(p)" />
+            <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Remove printer" data-test="printer-del" @click="removePrinter(p)" />
+          </div>
+          </div>
+          <div class="p-main">
+            <div class="p-status small" :class="statusOf(p).cls" :title="statusOf(p).full || undefined" data-test="printer-status">
+              <span class="dot" :class="statusOf(p).cls" />
+              <span>{{ statusOf(p).text }}<span v-if="p.lastPrintAt" class="muted"> · last print {{ ago(p.lastPrintAt) }}</span></span>
             </div>
             <div class="tags">
               <span v-for="u in usedFor(p)" :key="u" class="tag">{{ u }}</span>
@@ -311,12 +330,6 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
               <span v-if="p.openDrawer" class="tag soft"><i class="pi pi-inbox" /> Cash drawer</span>
             </div>
             <div v-if="p.note" class="small muted">{{ p.note }}</div>
-          </div>
-          <div class="p-actions">
-            <Button icon="pi pi-print" text rounded severity="secondary" aria-label="Test print" v-tooltip.top="'Test print'" :loading="testing[p.id]" :disabled="!p.isActive" data-test="printer-test" @click="testPrint(p)" />
-            <ToggleSwitch :model-value="p.isActive" :aria-label="p.isActive ? 'Switch off' : 'Switch on'" v-tooltip.top="p.isActive ? 'On' : 'Off'" data-test="printer-active" @update:model-value="toggleActive(p)" />
-            <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Edit printer" data-test="printer-edit" @click="openPrinter(p)" />
-            <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Remove printer" data-test="printer-del" @click="removePrinter(p)" />
           </div>
         </div>
       </section>
@@ -426,17 +439,22 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
 .note { margin-top: 14px; }
 .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
 @media (max-width: 480px) { .groups { grid-template-columns: 1fr; } }
-.group { display: grid; gap: 10px; }
-.g-head { display: flex; align-items: center; gap: 10px; }
+.group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.g-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .g-ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--p-primary-color) 14%, transparent); color: var(--p-primary-color); }
 .g-title { flex: 1; min-width: 0; }
 .empty { padding: 10px 2px; }
-.printer { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); transition: opacity .2s, border-color .2s; }
+.printer { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); transition: opacity .2s, border-color .2s; }
 .printer:hover { border-color: color-mix(in srgb, var(--p-primary-color) 40%, var(--border)); }
 .printer.off { opacity: .55; }
 .p-ico { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; background: color-mix(in srgb, #16a34a 14%, transparent); color: #16a34a; }
 .p-ico.kitchen { background: color-mix(in srgb, #ea580c 14%, transparent); color: #ea580c; }
-.p-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.p-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.p-head { flex: 1; min-width: 0; }
+.p-head .p-addr { white-space: nowrap; font-size: 12px; }
+.p-main { min-width: 0; display: grid; gap: 6px; padding-left: 46px; }
+.p-status { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
+.p-status .dot { flex: none; margin-top: 4px; }
 .p-name { display: flex; align-items: center; gap: 6px; }
 .p-addr { font-size: 13px; color: var(--text-2); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -444,7 +462,8 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
 .tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .tag { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); color: var(--p-primary-color); }
 .tag.soft { background: var(--bg); color: var(--text-2); }
-.p-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.p-actions { display: flex; align-items: center; gap: 0; flex: none; }
+.p-actions :deep(.p-button) { width: 2rem; height: 2rem; }
 .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .grid2 .field { min-width: 0; }
 .grid2 :deep(.p-inputnumber), .grid2 :deep(.p-inputnumber-input), .grid2 :deep(.p-inputtext) { width: 100%; min-width: 0; }
@@ -467,7 +486,6 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: #9ca3af; }
 .dot.ok { background: #16a34a; box-shadow: 0 0 0 3px color-mix(in srgb, #16a34a 22%, transparent); }
 .dot.bad { background: #dc2626; }
-.p-status { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .p-status.ok { color: #16a34a; }
 .p-status.bad { color: var(--bad, #dc2626); }
 .p-status.idle { color: var(--text-2); }
