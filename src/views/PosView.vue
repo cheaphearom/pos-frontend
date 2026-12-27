@@ -26,7 +26,7 @@ import { optionsText } from '@/utils/modifiers';
 import PosReceipt from '@/components/pos/PosReceipt.vue';
 import { printElement } from '@/utils/print';
 import KitchenTicket from '@/components/pos/KitchenTicket.vue';
-import { printSlips, networkPrinters, tillReceiptPrinter, setTillReceiptPrinter, type Slip, type NetPrinter } from '@/pos/printing';
+import { printSlips, networkPrinters, tillPrintApp, resetTillPrintApp, type Slip, type NetPrinter, type TillPrintApp } from '@/pos/printing';
 import ManagerApproval from '@/components/ManagerApproval.vue';
 import RegisterReport from '@/components/RegisterReport.vue';
 import { useNotify } from '@/composables/useNotify';
@@ -1458,24 +1458,27 @@ async function doSaveCash(approvalId?: string) {
     cashDlg.value = false;
   } catch (e) { notify.error(e); } finally { cashForm.busy = false; }
 }
-// This till's own receipt printer (two counters, each with its own printer and cash drawer)
+// This till's own cashier printer: found by itself from the LOK Print app on this PC (set on the Printers page, not here)
 const receiptPrinters = ref<NetPrinter[]>([]);
-const tillPrinterId = ref<string | null>(null);
-const tillPrinterDlg = ref(false);
+const tillApp = ref<TillPrintApp | null>(null);
 async function loadReceiptPrinters() {
   const id = app.currentStoreId;
+  resetTillPrintApp();
   receiptPrinters.value = id ? (await networkPrinters(id)).filter((p) => p.receipts) : [];
-  const saved = id ? tillReceiptPrinter(id) : null;
-  tillPrinterId.value = saved && receiptPrinters.value.some((p) => p.id === saved) ? saved : null;
+  tillApp.value = id && receiptPrinters.value.length > 1 ? await tillPrintApp(id) : null;
 }
 watch(() => app.currentStoreId, () => { loadReceiptPrinters().catch(() => undefined); }, { immediate: true });
-const tillPrinterName = computed(() => receiptPrinters.value.find((p) => p.id === tillPrinterId.value)?.name ?? null);
-const tillPrinterOptions = computed(() => [{ id: null, name: `Store's first (${receiptPrinters.value[0]?.name ?? '-'})` }, ...receiptPrinters.value.map((p) => ({ id: p.id, name: p.name }))]);
-function saveTillPrinter() {
-  if (app.currentStoreId) setTillReceiptPrinter(app.currentStoreId, tillPrinterId.value);
-  tillPrinterDlg.value = false;
-  notify.success(`Receipts from this till print on ${tillPrinterName.value ?? 'the store\'s first receipt printer'}`);
-}
+/** The cashier printer this till's receipts go to, and whether it was found (false = the store's first, with a warning) */
+const tillPrinter = computed(() => {
+  const own = tillApp.value?.receiptPrinter;
+  if (own && receiptPrinters.value.some((p) => p.id === own.id)) return { name: own.name, found: true };
+  return { name: receiptPrinters.value[0]?.name ?? '-', found: false };
+});
+const tillPrinterTip = computed(() => tillPrinter.value.found
+  ? `Receipts and the cash drawer of this till print on ${tillPrinter.value.name} (set for ${tillApp.value?.name} on the Printers page)`
+  : tillApp.value
+    ? `No cashier printer is set for ${tillApp.value.name}: receipts print on ${tillPrinter.value.name}. A manager sets it on the Printers page.`
+    : `This till can't find the LOK Print app on this PC, so receipts print on ${tillPrinter.value.name}. Check LOK Print is running on this PC, or call support.`);
 const xDlg = ref(false);
 const xReport = ref<any>(null);
 async function openX() {
@@ -1752,8 +1755,9 @@ async function logout() {
         v-tooltip.bottom="'Delivery partner orders: ready ones are waiting for the rider'" data-test="riders" @click="loadRiders(); ridersDlg = true" />
       <Button v-if="activePartners.length" icon="pi pi-ban" :label="partnerSoldOut.length ? `Delivery sold out (${partnerSoldOut.length})` : 'Delivery sold out'" size="small" text :disabled="!online"
         v-tooltip.bottom="'Products not offered on delivery partner orders in this store (kept for walk-in customers)'" data-test="partner-soldout" @click="soldSearch = ''; soldDlg = true" />
-      <Button v-if="receiptPrinters.length > 1" icon="pi pi-print" :label="tillPrinterName ?? 'Printer'" size="small" text
-        v-tooltip.bottom="'This till\'s receipt printer and cash drawer'" data-test="till-printer" @click="loadReceiptPrinters(); tillPrinterDlg = true" />
+      <Tag v-if="receiptPrinters.length > 1" :severity="tillPrinter.found ? 'secondary' : 'warn'" :icon="tillPrinter.found ? 'pi pi-print' : 'pi pi-exclamation-triangle'"
+        :value="tillPrinter.found ? tillPrinter.name : `Till printer not set · printing on ${tillPrinter.name}`" v-tooltip.bottom="tillPrinterTip" data-test="till-printer"
+        style="cursor: help" @click="loadReceiptPrinters()" />
       <Button icon="pi pi-search" label="Find" size="small" text :disabled="!online" v-tooltip.bottom="'Find a sale by receipt number or delivery order number: reprint or refund'" data-test="find-sale" @click="openFind" />
       <Button v-if="!auth.isManager" icon="pi pi-receipt" label="Sales" size="small" text v-tooltip.bottom="'Your sales: reprint, refund or void (manager PIN)'" @click="router.push('/sales')" />
       <Button :icon="displayConnected ? 'pi pi-desktop' : 'pi pi-external-link'" :label="displayConnected ? 'Display on' : 'Customer display'" size="small" :severity="displayConnected ? 'success' : 'secondary'" text
@@ -2020,14 +2024,6 @@ async function logout() {
     </Dialog>
     <ManagerApproval v-model:visible="cashApprDlg" :store-id="app.currentStoreId" action="CASH_OUT" :amount="cashUsdValue" :reason="cashForm.reason"
       :message="`Cash out ${cashForm.currency === 'KHR' ? formatKhr(cashForm.amount) : m(cashForm.amount)}: ${cashForm.reason}`" @approved="(a) => doSaveCash(a.approvalId)" />
-    <Dialog v-model:visible="tillPrinterDlg" header="This till's printer" modal :style="{ width: '420px' }" :breakpoints="{ '480px': '96vw' }">
-      <p class="muted" style="margin-top: 0">Receipts, cashier copies and the cash drawer of <b>this till</b> go to this printer. Kitchen and drink tickets still go to their stations' printers.</p>
-      <Select v-model="tillPrinterId" :options="tillPrinterOptions" option-label="name" option-value="id" class="w-full" data-test="till-printer-select" />
-      <template #footer>
-        <Button label="Cancel" text @click="tillPrinterDlg = false" />
-        <Button label="Save" icon="pi pi-check" data-test="till-printer-save" @click="saveTillPrinter" />
-      </template>
-    </Dialog>
 
     <Dialog v-model:visible="xDlg" header="X report" modal :style="{ width: '440px' }" :breakpoints="{ '480px': '96vw' }">
       <RegisterReport v-if="xReport" :report="xReport" />

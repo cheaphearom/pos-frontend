@@ -18,7 +18,7 @@ type Printer = {
   isActive: boolean; note: string | null; store: { code: string; name: string };
   reachable: boolean | null; lastCheckAt: string | null; lastError: string | null; lastPrintAt: string | null;
 };
-type Agent = { id: string; storeId: string; name: string; version: string | null; os: string | null; lastSeenAt: string | null; lastIp: string | null; online: boolean };
+type Agent = { id: string; storeId: string; name: string; version: string | null; os: string | null; lastSeenAt: string | null; lastIp: string | null; online: boolean; receiptPrinterId: string | null };
 type Job = {
   id: string; storeId: string; printerId: string; kind: string; status: 'QUEUED' | 'SENT' | 'PRINTED' | 'FAILED'; title: string | null;
   copies: number; attempts: number; error: string | null; createdAt: string; doneAt: string | null; printer: { name: string; host: string; port: number };
@@ -181,6 +181,23 @@ function stopPair() { clearInterval(pairTimer); pairTimer = undefined; }
 watch(() => pair.open, (o) => { if (!o) stopPair(); });
 const mmss = (n: number) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 
+// ── Which cashier printer each POS (print app PC) uses: the till on that PC finds it by itself
+const savingApp = ref<Record<string, boolean>>({});
+const cashierOptions = (g: { printers: Printer[] }) => {
+  const rec = g.printers.filter((p) => p.receipts && p.isActive);
+  return [{ id: null as string | null, name: `Not set (store's first: ${rec[0]?.name ?? '-'})` }, ...rec.map((p) => ({ id: p.id as string | null, name: p.name }))];
+};
+const stationNames = (g: { printers: Printer[] }) => g.printers.filter((p) => p.kitchen && p.isActive).map((p) => p.name).join(', ');
+async function setCashier(a: Agent, printerId: string | null) {
+  savingApp.value[a.id] = true;
+  try {
+    await api.patch(`/printers/agents/${a.id}`, { receiptPrinterId: printerId });
+    a.receiptPrinterId = printerId;
+    const name = cashierOptions({ printers: printers.value.filter((p) => p.storeId === a.storeId) }).find((o) => o.id === printerId)?.name;
+    notify.success(`${a.name} prints receipts on ${printerId ? name : "the store's first receipt printer"}`, 'The till on that PC picks this up within a minute');
+  } catch (e) { notify.error(e); } finally { savingApp.value[a.id] = false; }
+}
+
 async function unlinkApp(a: Agent) {
   if (!confirm(`Unlink the print app "${a.name}"? It stops printing for this store until it is connected again.`)) return;
   try {
@@ -292,13 +309,20 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
             <Button :label="agentsOf(g.store.id).length ? 'Connect another' : 'Connect print app'" icon="pi pi-link" size="small" outlined class="app-connect" data-test="print-app-connect" @click="connectApp(g.store)" />
           </div>
           <span v-if="!agentsOf(g.store.id).length" class="muted small" data-test="print-app-none">Print app not connected</span>
-          <div v-for="a in agentsOf(g.store.id)" :key="a.id" class="app" :class="{ off: !a.online }" data-test="print-app-agent">
-            <span class="dot" :class="a.online ? 'ok' : 'idle'" />
-            <div class="app-main">
-              <b class="app-name">{{ a.name }}</b>
-              <span class="muted small" data-test="print-app-state">{{ a.online ? 'online' : `offline, last seen ${ago(a.lastSeenAt)}` }}<template v-if="a.version"> · v{{ a.version }}</template></span>
+          <div v-if="agentsOf(g.store.id).length" class="apps">
+            <div v-for="(a, i) in agentsOf(g.store.id)" :key="a.id" class="app" :class="{ off: !a.online }" data-test="print-app-agent">
+              <div class="app-top">
+                <span class="pos-no">POS {{ i + 1 }}</span>
+                <span class="small app-state" :class="a.online ? 'ok' : 'idle'" data-test="print-app-state"><span class="dot" :class="a.online ? 'ok' : 'idle'" /> {{ a.online ? 'online' : `offline, last seen ${ago(a.lastSeenAt)}` }}<template v-if="a.version"> · v{{ a.version }}</template></span>
+                <Button icon="pi pi-times" text rounded size="small" severity="secondary" :aria-label="`Unlink ${a.name}`" v-tooltip.top="'Unlink'" data-test="print-app-unlink" @click="unlinkApp(a)" />
+              </div>
+              <b class="app-name" data-test="print-app-name">{{ a.name }}</b>
+              <label class="small app-label" :for="`cash-${a.id}`">Cashier printer (receipts, cash drawer)</label>
+              <Select :input-id="`cash-${a.id}`" :model-value="a.receiptPrinterId" :options="cashierOptions(g)" option-label="name" option-value="id" size="small" class="w-full"
+                :disabled="savingApp[a.id]" :loading="savingApp[a.id]" data-test="print-app-cashier" @update:model-value="(v) => setCashier(a, v)" />
+              <span v-if="!a.receiptPrinterId && cashierOptions(g).length > 2" class="small warn-text" data-test="print-app-cashier-warn">Not set: prints on {{ cashierOptions(g)[1]?.name }}</span>
+              <span class="small muted app-kitchen">Kitchen and drink tickets: {{ stationNames(g) || 'none' }}</span>
             </div>
-            <Button icon="pi pi-times" text rounded size="small" severity="secondary" :aria-label="`Unlink ${a.name}`" v-tooltip.top="'Unlink'" data-test="print-app-unlink" @click="unlinkApp(a)" />
           </div>
           <span v-if="dupNames(g.store.id)" class="small warn-text" data-test="print-app-dup">The same PC is linked twice: unlink the offline one.</span>
         </div>
@@ -478,10 +502,16 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
 .app-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .app-head > .pi { color: var(--text-2); }
 .app-connect { margin-left: auto; }
-.app { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--surface, #fff); min-width: 0; }
-.app.off { opacity: .75; }
-.app-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
-.app-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; min-width: 0; }
+.app { display: grid; gap: 6px; padding: 10px; border-radius: 10px; background: var(--surface, #fff); border: 1px solid var(--border, #e5e7eb); min-width: 0; align-content: start; }
+.app.off { opacity: .8; }
+.app-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pos-no { flex: none; font-weight: 700; font-size: 12px; padding: 4px 8px; border-radius: 8px; background: var(--p-primary-50, #eef2ff); color: var(--p-primary-700, #1e3a8a); }
+.app-name { overflow-wrap: anywhere; }
+.app-state { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; color: var(--text-2); }
+.app-state.ok { color: #16a34a; }
+.app-label { color: var(--text-2); margin-top: 2px; }
+.app-kitchen { line-height: 1.35; }
 .warn-text { color: #b45309; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: #9ca3af; }
 .dot.ok { background: #16a34a; box-shadow: 0 0 0 3px color-mix(in srgb, #16a34a 22%, transparent); }

@@ -3,7 +3,9 @@
 // Browser test: a store with two counters and drink stations, like
 //   Cashier 1 (POS 1), Cashier 2 (POS 2), Kitchen, Cold Drink and Hot Drink printers.
 //  - Products: tick products, Kitchen station → "Cold Drink" (a station with no categories)
-//  - the till's Printer button: this till chooses Cashier 2 (kept on the computer)
+//  - Printers page: POS 2's card (its print app PC) → Cashier printer "Cashier 2"
+//  - the till on that PC finds it by itself (it asks LOK Print at 127.0.0.1:17800, faked here): no setup on the till
+//  - a till on a PC without LOK Print shows a warning and prints on the store's first receipt printer
 //  - a sale: the receipt goes to Cashier 2, the drink ticket to the Cold Drink printer
 // Needs: seed data, API on :3000, vite preview on :4173, Playwright. Puts PP01 and the product back.
 const { chromium } = require('playwright');
@@ -12,8 +14,11 @@ const W = 'http://localhost:4173', API = 'http://localhost:3000/api/v1';
 let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + msg); if (!c) fails++; };
 (async () => {
   const browser = await chromium.launch();
-  const login = async (email) => {
-    const p = await (await browser.newContext({ viewport: { width: 1366, height: 860 } })).newPage();
+  const login = async (email, whoami) => {
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 860 }, serviceWorkers: 'block' });
+    // LOK Print on this PC: answers who it is, or (no whoami) nothing is running
+    await ctx.route('http://127.0.0.1:17800/whoami', (r) => whoami ? r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(whoami) }) : r.abort());
+    const p = await ctx.newPage();
     await p.goto(W + '/login'); await p.fill('#email', email); await p.fill('#password', 'Password@123'); await p.click('button[type=submit]');
     await p.waitForURL((u) => !u.pathname.startsWith('/login')); await p.waitForTimeout(800);
     return p;
@@ -49,24 +54,43 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   const pl = await call('GET', '/products?search=Mineral%20Water&limit=5'); const water = (pl.items ?? pl.data ?? pl).find((p) => p.name.includes('Mineral Water'));
   ok(water?.kitchenStation === 'Cold Drink', `Mineral Water now prints at Cold Drink (${water?.kitchenStation})`);
 
-  // the till: choose this till's receipt printer
-  const pos = await login('cashier1@pos.local');
+  // two print apps (POS 1 and POS 2 PCs); the Printers page sets POS 2 → Cashier 2
+  const pairApp = async (name) => {
+    const code = (await call('POST', '/printers/pair-code', { storeId: pp01.id })).code;
+    return (await fetch(API + '/print-agent/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name, version: '0.1.1', os: 'windows' }) }).then((r) => r.json()));
+  };
+  const app1 = await pairApp('E2E2-POS1'), app2 = await pairApp('E2E2-POS2');
+  ok(!!(app1.agentId && app2.agentId), 'two print apps are linked to PP01');
+  await adm.goto(W + '/printers'); await adm.waitForTimeout(1500);
+  await adm.locator('[data-test=printer-store-filter]').click();
+  await adm.getByRole('option', { name: /^PP01/ }).click(); await adm.waitForTimeout(800);
+  const group = adm.locator('[data-test=printer-group]', { hasText: 'PP01' }).first();
+  const card2 = group.locator('[data-test=print-app-agent]', { hasText: 'E2E2-POS2' });
+  ok(await card2.count() === 1 && await group.locator('[data-test=print-app-agent]', { hasText: 'E2E2-POS1' }).count() === 1, 'the Printers page shows one card per POS');
+  await card2.locator('[data-test=print-app-cashier]').click(); await adm.waitForTimeout(300);
+  await adm.locator('.p-select-option', { hasText: 'E2E2 Cashier 2' }).click(); await adm.waitForTimeout(1200);
+  if (OUT) await group.screenshot({ path: OUT + 'tc-1-pos-cards.png' });
+  const agents = await call('GET', `/printers/agents?storeId=${pp01.id}`);
+  ok(agents.find((a) => a.id === app2.agentId)?.receiptPrinterId === c2.id, 'POS 2\'s cashier printer is saved as Cashier 2');
+
+  // a till on a PC without LOK Print: a warning, receipts on the store's first receipt printer
+  const lost = await login('cashier1@pos.local');
+  await lost.goto(W + '/pos'); await lost.waitForSelector('.tile'); await lost.waitForTimeout(2500);
+  const warn = (await lost.locator('[data-test=till-printer]').textContent().catch(() => '')) ?? '';
+  ok(/Till printer not set/.test(warn), `a till that can't find LOK Print warns (${warn.trim()})`);
+  await lost.context().close();
+
+  // the till on POS 2's PC: finds Cashier 2 by itself
+  const pos = await login('cashier1@pos.local', { agentId: app2.agentId, storeCode: 'PP01', name: 'E2E2-POS2', version: '0.1.1' });
   const errors = [];
   pos.on('pageerror', (e) => errors.push(e.message));
   await pos.goto(W + '/pos'); await pos.waitForSelector('.tile'); await pos.waitForTimeout(1500);
   if (await pos.getByRole('button', { name: 'Open shift' }).count()) { await pos.getByRole('button', { name: 'Open shift' }).click(); await pos.locator('.p-dialog input').first().fill('50'); await pos.locator('.p-dialog button[type=submit]').click(); await pos.waitForTimeout(600); }
-  await pos.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('pos.cart:')) localStorage.removeItem(k); localStorage.removeItem('pos.tillReceipt'); });
-  await pos.reload(); await pos.waitForSelector('.tile'); await pos.waitForTimeout(2000);
-  const btn = pos.locator('[data-test=till-printer]');
-  ok(await btn.count() === 1, 'the till shows a Printer button (the store has two receipt printers)');
-  await btn.click(); await pos.waitForTimeout(400);
-  await pos.locator('[data-test=till-printer-select]').click(); await pos.waitForTimeout(300);
-  await pos.locator('.p-select-option', { hasText: 'E2E2 Cashier 2' }).click(); await pos.waitForTimeout(200);
-  if (OUT) await pos.screenshot({ path: OUT + 'tc-1-till-printer.png' });
-  await pos.locator('[data-test=till-printer-save]').click(); await pos.waitForTimeout(500);
-  const saved = await pos.evaluate(() => JSON.parse(localStorage.getItem('pos.tillReceipt') ?? '{}'));
-  ok(Object.values(saved).includes(c2.id), 'this till keeps Cashier 2 as its receipt printer (on this computer)');
-  ok((await btn.textContent()).includes('E2E2 Cashier 2'), 'the button shows the chosen printer');
+  await pos.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('pos.cart:')) localStorage.removeItem(k); });
+  await pos.reload(); await pos.waitForSelector('.tile'); await pos.waitForTimeout(2500);
+  const tag = pos.locator('[data-test=till-printer]');
+  ok(await tag.count() === 1 && (await tag.textContent()).includes('E2E2 Cashier 2') && !/not set/.test(await tag.textContent()), 'the till shows Cashier 2 without anyone choosing it');
+  if (OUT) await pos.screenshot({ path: OUT + 'tc-2-till.png' });
 
   // a sale
   await pos.locator('input[placeholder*="Scan"], .search input').first().fill('Mineral'); await pos.waitForTimeout(500);
@@ -79,11 +103,12 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   ok(rc.length === 1 && rc[0].printerId === c2.id && rc[0].openDrawer, `the receipt goes to Cashier 2 and opens its drawer (${rc.map((j) => j.printerId === c2.id ? 'Cashier 2' : 'other').join(', ')})`);
   ok(!list.some((j) => j.printerId === c1.id), 'nothing goes to Cashier 1');
   ok(kt.length === 1 && kt[0].printerId === cold.id, `the drink ticket goes to the Cold Drink printer (${kt.length})`);
-  if (OUT) await pos.screenshot({ path: OUT + 'tc-2-after-sale.png' });
+  if (OUT) await pos.screenshot({ path: OUT + 'tc-3-after-sale.png' });
 
   // clean up
   await call('PUT', '/products/kitchen-station', { productIds: [water.id], station: null });
   for (const id of mine) await call('DELETE', `/printers/${id}`);
+  for (const a of [app1, app2]) await call('DELETE', `/printers/agents/${a.agentId}`);
   await call('PATCH', `/stores/${pp01.id}`, before);
   ok(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();

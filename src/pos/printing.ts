@@ -90,18 +90,44 @@ export async function printSlipTo(printer: string, el: HTMLElement) {
 // ── Network printers (LOK Print)
 export type NetPrinter = { id: string; name: string; receipts: boolean; kitchen: boolean; stationIds: string[]; isActive: boolean };
 
-// This till's own receipt printer (stores with two counters: POS 1 → Cashier 1, POS 2 → Cashier 2), kept on this computer
-const TILL_RECEIPT = 'pos.tillReceipt';
-export function tillReceiptPrinter(storeId: string): string | null {
-  try { return JSON.parse(localStorage.getItem(TILL_RECEIPT) ?? '{}')?.[storeId] ?? null; } catch { return null; }
-}
-export function setTillReceiptPrinter(storeId: string, printerId: string | null) {
+// This till's own cashier printer. Nobody sets it on the till: the till asks the LOK Print app on the same PC who it is
+// (http://127.0.0.1:17800/whoami), and the Printers page says which cashier printer that PC uses (POS 1 → Cashier 1).
+export type LocalPrintApp = { agentId: string; storeCode: string; name: string; version: string };
+let localApp: { at: number; app: LocalPrintApp | null } | null = null;
+/** The LOK Print app running on this PC (null when none answers; asked again every 2 minutes) */
+export async function localPrintApp(): Promise<LocalPrintApp | null> {
+  if (localApp && Date.now() - localApp.at < 120_000) return localApp.app;
+  let app: LocalPrintApp | null = null;
   try {
-    const all = JSON.parse(localStorage.getItem(TILL_RECEIPT) ?? '{}') ?? {};
-    if (printerId) all[storeId] = printerId; else delete all[storeId];
-    localStorage.setItem(TILL_RECEIPT, JSON.stringify(all));
-  } catch { /* private window */ }
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 1500);
+    const r = await fetch('http://127.0.0.1:17800/whoami', { signal: ctl.signal, cache: 'no-store' });
+    clearTimeout(t);
+    const j = r.ok ? await r.json() : null;
+    app = j && typeof j.agentId === 'string' && j.agentId ? j : null;
+  } catch { app = null; }
+  localApp = { at: Date.now(), app };
+  return app;
 }
+export type TillPrintApp = { id: string; storeId: string; name: string; receiptPrinter: { id: string; name: string } | null };
+const tillCache = new Map<string, { at: number; v: TillPrintApp | null }>();
+/** This till's PC (its print app) and that PC's cashier printer, for this store; null when the till isn't on a linked PC */
+export async function tillPrintApp(storeId: string): Promise<TillPrintApp | null> {
+  const c = tillCache.get(storeId);
+  if (c && Date.now() - c.at < 60_000) return c.v;
+  const app = await localPrintApp();
+  let v: TillPrintApp | null = null;
+  if (app) {
+    try {
+      const a = await api.get<TillPrintApp>(`/printers/agents/${app.agentId}/till`);
+      v = a.storeId === storeId ? a : null;
+    } catch { v = c?.v ?? null; }
+  }
+  tillCache.set(storeId, { at: Date.now(), v });
+  return v;
+}
+/** Forget what the till knows about its PC (after the store changes or the Printers page is saved) */
+export function resetTillPrintApp() { localApp = null; tillCache.clear(); }
 const netCache = new Map<string, { at: number; list: NetPrinter[] }>();
 /** The store's switched-on network printers (cached 1 minute; none when the list can't be read) */
 export async function networkPrinters(storeId: string): Promise<NetPrinter[]> {
@@ -150,9 +176,8 @@ export async function printSlips(slips: Slip[], net?: NetOptions): Promise<{ dir
   const list = net?.storeId ? await networkPrinters(net.storeId) : [];
   const rest: Slip[] = [];
   const counts: Record<string, number> = {};
-  // receipts, copies and the drawer: this till's own receipt printer when it chose one (else the store's first)
-  const mine = net?.storeId ? tillReceiptPrinter(net.storeId) : null;
-  const ownReceipt = mine && list.some((p) => p.id === mine && p.receipts) ? mine : undefined;
+  // receipts, copies and the drawer: the cashier printer of this till's PC (set on the Printers page), else the store's first
+  const tillApp = net?.storeId && list.some((p) => p.receipts) ? await tillPrintApp(net.storeId) : null;
   for (const s of slips) {
     if (!net || !netTakes(s, list)) { rest.push(s); continue; }
     const n = (counts[s.kind + (s.station ?? '')] = (counts[s.kind + (s.station ?? '')] ?? 0) + 1);
@@ -160,7 +185,7 @@ export async function printSlips(slips: Slip[], net?: NetOptions): Promise<{ dir
     try {
       const r = await api.post<{ agentOnline: boolean }>('/printers/jobs', {
         storeId: net.storeId, kind: JOB_KIND[s.kind], image: await slipImage(s.el), stationId: s.station ?? undefined,
-        printerId: s.kind === 'kitchen' ? undefined : ownReceipt,
+        agentId: s.kind === 'kitchen' ? undefined : tillApp?.id,
         openDrawer: s.kind === 'customer' && !!net.cash, clientKey: key, title: net.title,
       });
       network++;
