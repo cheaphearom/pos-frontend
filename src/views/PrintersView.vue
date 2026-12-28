@@ -18,7 +18,7 @@ type Printer = {
   isActive: boolean; note: string | null; store: { code: string; name: string };
   reachable: boolean | null; lastCheckAt: string | null; lastError: string | null; lastPrintAt: string | null;
 };
-type Agent = { id: string; storeId: string; name: string; version: string | null; os: string | null; lastSeenAt: string | null; lastIp: string | null; online: boolean };
+type Agent = { id: string; storeId: string; name: string; version: string | null; os: string | null; lastSeenAt: string | null; lastIp: string | null; online: boolean; receiptPrinterId: string | null };
 type Job = {
   id: string; storeId: string; printerId: string; kind: string; status: 'QUEUED' | 'SENT' | 'PRINTED' | 'FAILED'; title: string | null;
   copies: number; attempts: number; error: string | null; createdAt: string; doneAt: string | null; printer: { name: string; host: string; port: number };
@@ -181,6 +181,23 @@ function stopPair() { clearInterval(pairTimer); pairTimer = undefined; }
 watch(() => pair.open, (o) => { if (!o) stopPair(); });
 const mmss = (n: number) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 
+// ── Which cashier printer each POS (print app PC) uses: the till on that PC finds it by itself
+const savingApp = ref<Record<string, boolean>>({});
+const cashierOptions = (g: { printers: Printer[] }) => {
+  const rec = g.printers.filter((p) => p.receipts && p.isActive);
+  return [{ id: null as string | null, name: `Not set (store's first: ${rec[0]?.name ?? '-'})` }, ...rec.map((p) => ({ id: p.id as string | null, name: p.name }))];
+};
+const stationNames = (g: { printers: Printer[] }) => g.printers.filter((p) => p.kitchen && p.isActive).map((p) => p.name).join(', ');
+async function setCashier(a: Agent, printerId: string | null) {
+  savingApp.value[a.id] = true;
+  try {
+    await api.patch(`/printers/agents/${a.id}`, { receiptPrinterId: printerId });
+    a.receiptPrinterId = printerId;
+    const name = cashierOptions({ printers: printers.value.filter((p) => p.storeId === a.storeId) }).find((o) => o.id === printerId)?.name;
+    notify.success(`${a.name} prints receipts on ${printerId ? name : "the store's first receipt printer"}`, 'The till on that PC picks this up within a minute');
+  } catch (e) { notify.error(e); } finally { savingApp.value[a.id] = false; }
+}
+
 async function unlinkApp(a: Agent) {
   if (!confirm(`Unlink the print app "${a.name}"? It stops printing for this store until it is connected again.`)) return;
   try {
@@ -211,10 +228,19 @@ async function testPrint(p: Printer) {
     await load(true);
   } catch (e) { notify.error(e); } finally { testing.value[p.id] = false; }
 }
+/** Short reason from the print app's error, e.g. "cannot reach 1.2.3.4:9100: i/o timeout" -> "timed out" */
+function shortReason(err: string | null): string {
+  if (!err) return '';
+  const e = err.toLowerCase();
+  if (e.includes('timeout') || e.includes('timed out')) return 'timed out';
+  if (e.includes('refused')) return 'connection refused';
+  if (e.includes('no route') || e.includes('unreachable')) return 'no route to printer';
+  return err.replace(/^cannot reach\s+\S+:\s*/i, '');
+}
 const statusOf = (p: Printer) =>
-  p.reachable === true ? { cls: 'ok', text: 'Reachable' }
-  : p.reachable === false ? { cls: 'bad', text: p.lastError ? `Cannot reach: ${p.lastError}` : 'Cannot reach' }
-  : { cls: 'idle', text: 'Not checked yet' };
+  p.reachable === true ? { cls: 'ok', text: 'Reachable', full: '' }
+  : p.reachable === false ? { cls: 'bad', text: shortReason(p.lastError) ? `Cannot reach (${shortReason(p.lastError)})` : 'Cannot reach', full: p.lastError ?? '' }
+  : { cls: 'idle', text: 'Not checked yet', full: '' };
 
 // ── Print jobs of a store, with reprint
 const jobs = reactive({ open: false, storeId: '', title: '', rows: [] as Job[], loading: false });
@@ -283,26 +309,43 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
             <Button :label="agentsOf(g.store.id).length ? 'Connect another' : 'Connect print app'" icon="pi pi-link" size="small" outlined class="app-connect" data-test="print-app-connect" @click="connectApp(g.store)" />
           </div>
           <span v-if="!agentsOf(g.store.id).length" class="muted small" data-test="print-app-none">Print app not connected</span>
-          <div v-for="a in agentsOf(g.store.id)" :key="a.id" class="app" :class="{ off: !a.online }" data-test="print-app-agent">
-            <span class="dot" :class="a.online ? 'ok' : 'idle'" />
-            <div class="app-main">
-              <b class="app-name">{{ a.name }}</b>
-              <span class="muted small" data-test="print-app-state">{{ a.online ? 'online' : `offline, last seen ${ago(a.lastSeenAt)}` }}<template v-if="a.version"> · v{{ a.version }}</template></span>
+          <div v-if="agentsOf(g.store.id).length" class="apps">
+            <div v-for="(a, i) in agentsOf(g.store.id)" :key="a.id" class="app" :class="{ off: !a.online }" data-test="print-app-agent">
+              <div class="app-top">
+                <span class="pos-no">POS {{ i + 1 }}</span>
+                <span class="small app-state" :class="a.online ? 'ok' : 'idle'" data-test="print-app-state"><span class="dot" :class="a.online ? 'ok' : 'idle'" /> {{ a.online ? 'online' : `offline, last seen ${ago(a.lastSeenAt)}` }}<template v-if="a.version"> · v{{ a.version }}</template></span>
+                <Button icon="pi pi-times" text rounded size="small" severity="secondary" :aria-label="`Unlink ${a.name}`" v-tooltip.top="'Unlink'" data-test="print-app-unlink" @click="unlinkApp(a)" />
+              </div>
+              <b class="app-name" data-test="print-app-name">{{ a.name }}</b>
+              <label class="small app-label" :for="`cash-${a.id}`">Cashier printer (receipts, cash drawer)</label>
+              <Select :input-id="`cash-${a.id}`" :model-value="a.receiptPrinterId" :options="cashierOptions(g)" option-label="name" option-value="id" size="small" class="w-full"
+                :disabled="savingApp[a.id]" :loading="savingApp[a.id]" data-test="print-app-cashier" @update:model-value="(v) => setCashier(a, v)" />
+              <span v-if="!a.receiptPrinterId && cashierOptions(g).length > 2" class="small warn-text" data-test="print-app-cashier-warn">Not set: prints on {{ cashierOptions(g)[1]?.name }}</span>
+              <span class="small muted app-kitchen">Kitchen and drink tickets: {{ stationNames(g) || 'none' }}</span>
             </div>
-            <Button icon="pi pi-times" text rounded size="small" severity="secondary" :aria-label="`Unlink ${a.name}`" v-tooltip.top="'Unlink'" data-test="print-app-unlink" @click="unlinkApp(a)" />
           </div>
           <span v-if="dupNames(g.store.id)" class="small warn-text" data-test="print-app-dup">The same PC is linked twice: unlink the offline one.</span>
         </div>
 
         <div v-if="!g.printers.length" class="empty small muted">No printers yet. The till prints through the browser.</div>
         <div v-for="p in g.printers" :key="p.id" class="printer" :class="{ off: !p.isActive }" data-test="printer-row">
+          <div class="p-top">
           <span class="p-ico" :class="{ kitchen: p.kitchen && !p.receipts }"><i :class="p.receipts ? 'pi pi-print' : 'pi pi-shop'" /></span>
-          <div class="p-main">
+          <div class="p-head">
             <div class="p-name"><b data-test="printer-name">{{ p.name }}</b> <span v-if="!p.isActive" class="off-tag">off</span></div>
             <div class="p-addr mono" data-test="printer-addr">{{ p.host }}:{{ p.port }}</div>
-            <div class="p-status small" :class="statusOf(p).cls" data-test="printer-status">
-              <span class="dot" :class="statusOf(p).cls" /> {{ statusOf(p).text }}
-              <span v-if="p.lastPrintAt" class="muted"> · last print {{ ago(p.lastPrintAt) }}</span>
+          </div>
+          <div class="p-actions">
+            <Button icon="pi pi-print" text rounded severity="secondary" aria-label="Test print" v-tooltip.top="'Test print'" :loading="testing[p.id]" :disabled="!p.isActive" data-test="printer-test" @click="testPrint(p)" />
+            <ToggleSwitch :model-value="p.isActive" :aria-label="p.isActive ? 'Switch off' : 'Switch on'" v-tooltip.top="p.isActive ? 'On' : 'Off'" data-test="printer-active" @update:model-value="toggleActive(p)" />
+            <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Edit printer" data-test="printer-edit" @click="openPrinter(p)" />
+            <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Remove printer" data-test="printer-del" @click="removePrinter(p)" />
+          </div>
+          </div>
+          <div class="p-main">
+            <div class="p-status small" :class="statusOf(p).cls" :title="statusOf(p).full || undefined" data-test="printer-status">
+              <span class="dot" :class="statusOf(p).cls" />
+              <span>{{ statusOf(p).text }}<span v-if="p.lastPrintAt" class="muted"> · last print {{ ago(p.lastPrintAt) }}</span></span>
             </div>
             <div class="tags">
               <span v-for="u in usedFor(p)" :key="u" class="tag">{{ u }}</span>
@@ -311,12 +354,6 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
               <span v-if="p.openDrawer" class="tag soft"><i class="pi pi-inbox" /> Cash drawer</span>
             </div>
             <div v-if="p.note" class="small muted">{{ p.note }}</div>
-          </div>
-          <div class="p-actions">
-            <Button icon="pi pi-print" text rounded severity="secondary" aria-label="Test print" v-tooltip.top="'Test print'" :loading="testing[p.id]" :disabled="!p.isActive" data-test="printer-test" @click="testPrint(p)" />
-            <ToggleSwitch :model-value="p.isActive" :aria-label="p.isActive ? 'Switch off' : 'Switch on'" v-tooltip.top="p.isActive ? 'On' : 'Off'" data-test="printer-active" @update:model-value="toggleActive(p)" />
-            <Button icon="pi pi-pencil" text rounded severity="secondary" aria-label="Edit printer" data-test="printer-edit" @click="openPrinter(p)" />
-            <Button icon="pi pi-trash" text rounded severity="danger" aria-label="Remove printer" data-test="printer-del" @click="removePrinter(p)" />
           </div>
         </div>
       </section>
@@ -426,17 +463,22 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
 .note { margin-top: 14px; }
 .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
 @media (max-width: 480px) { .groups { grid-template-columns: 1fr; } }
-.group { display: grid; gap: 10px; }
-.g-head { display: flex; align-items: center; gap: 10px; }
+.group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.g-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .g-ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--p-primary-color) 14%, transparent); color: var(--p-primary-color); }
 .g-title { flex: 1; min-width: 0; }
 .empty { padding: 10px 2px; }
-.printer { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); transition: opacity .2s, border-color .2s; }
+.printer { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); transition: opacity .2s, border-color .2s; }
 .printer:hover { border-color: color-mix(in srgb, var(--p-primary-color) 40%, var(--border)); }
 .printer.off { opacity: .55; }
 .p-ico { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; background: color-mix(in srgb, #16a34a 14%, transparent); color: #16a34a; }
 .p-ico.kitchen { background: color-mix(in srgb, #ea580c 14%, transparent); color: #ea580c; }
-.p-main { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.p-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.p-head { flex: 1; min-width: 0; }
+.p-head .p-addr { white-space: nowrap; font-size: 12px; }
+.p-main { min-width: 0; display: grid; gap: 6px; padding-left: 46px; }
+.p-status { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
+.p-status .dot { flex: none; margin-top: 4px; }
 .p-name { display: flex; align-items: center; gap: 6px; }
 .p-addr { font-size: 13px; color: var(--text-2); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -444,7 +486,8 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
 .tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .tag { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--p-primary-color) 12%, transparent); color: var(--p-primary-color); }
 .tag.soft { background: var(--bg); color: var(--text-2); }
-.p-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.p-actions { display: flex; align-items: center; gap: 0; flex: none; }
+.p-actions :deep(.p-button) { width: 2rem; height: 2rem; }
 .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .grid2 .field { min-width: 0; }
 .grid2 :deep(.p-inputnumber), .grid2 :deep(.p-inputnumber-input), .grid2 :deep(.p-inputtext) { width: 100%; min-width: 0; }
@@ -459,15 +502,20 @@ onBeforeUnmount(() => { clearInterval(refresh); stopPair(); });
 .app-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .app-head > .pi { color: var(--text-2); }
 .app-connect { margin-left: auto; }
-.app { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--surface, #fff); min-width: 0; }
-.app.off { opacity: .75; }
-.app-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
-.app-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; min-width: 0; }
+.app { display: grid; gap: 6px; padding: 10px; border-radius: 10px; background: var(--surface, #fff); border: 1px solid var(--border, #e5e7eb); min-width: 0; align-content: start; }
+.app.off { opacity: .8; }
+.app-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pos-no { flex: none; font-weight: 700; font-size: 12px; padding: 4px 8px; border-radius: 8px; background: var(--p-primary-50, #eef2ff); color: var(--p-primary-700, #1e3a8a); }
+.app-name { overflow-wrap: anywhere; }
+.app-state { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; color: var(--text-2); }
+.app-state.ok { color: #16a34a; }
+.app-label { color: var(--text-2); margin-top: 2px; }
+.app-kitchen { line-height: 1.35; }
 .warn-text { color: #b45309; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: #9ca3af; }
 .dot.ok { background: #16a34a; box-shadow: 0 0 0 3px color-mix(in srgb, #16a34a 22%, transparent); }
 .dot.bad { background: #dc2626; }
-.p-status { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .p-status.ok { color: #16a34a; }
 .p-status.bad { color: var(--bad, #dc2626); }
 .p-status.idle { color: var(--text-2); }

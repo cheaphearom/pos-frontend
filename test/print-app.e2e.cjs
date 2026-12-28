@@ -48,9 +48,10 @@ const until = async (fn, ms = 20000) => { const t = Date.now(); while (Date.now(
   const pr = await call('POST', '/printers', { storeId: pp01.id, name: 'E2E Counter', host: '127.0.0.1', port: PORT, receipts: true, paperWidth: 80 });
   ok(!!pr.id, 'test printer added to PP01');
 
+  // the page opens on the user's current store: pick PP01 (again after each reload)
+  const pickPP01 = async () => { await p.locator('[data-test=printer-store-filter]').click(); await p.getByRole('option', { name: /^PP01/ }).click(); await p.waitForTimeout(800); };
   await p.goto(W + '/printers'); await p.waitForTimeout(600);
-  await p.locator('[data-test=printer-store-filter]').click();
-  await p.getByRole('option', { name: /^PP01/ }).click(); await p.waitForTimeout(800);
+  await pickPP01();
   const card = p.locator('[data-test=printer-group]').first();
   const row = card.locator('[data-test=printer-row]', { hasText: 'E2E Counter' });
   ok(await row.locator('[data-test=printer-status]').innerText().then((t) => /Not checked yet/.test(t)), 'new printer shows "Not checked yet"');
@@ -74,8 +75,8 @@ const until = async (fn, ms = 20000) => { const t = Date.now(); while (Date.now(
   await p.getByRole('button', { name: 'Done' }).click();
 
   // online and reachable on the page (page refreshes every 15 s; reload to be quick)
-  ok(await until(async () => { await p.reload(); await p.waitForTimeout(700); return /online/.test(await p.locator('[data-test=print-app-agent]', { hasText: 'E2E-PC' }).first().innerText().catch(() => '')); }), 'store card shows the app online');
-  ok(await until(async () => { await p.reload(); await p.waitForTimeout(700); return /Reachable/.test(await p.locator('[data-test=printer-row]', { hasText: 'E2E Counter' }).locator('[data-test=printer-status]').innerText().catch(() => '')); }, 45000), 'printer shows "Reachable" after the app checks it');
+  ok(await until(async () => { await p.reload(); await p.waitForTimeout(700); await pickPP01(); return /online/.test(await p.locator('[data-test=print-app-agent]', { hasText: 'E2E-PC' }).first().innerText().catch(() => '')); }), 'store card shows the app online');
+  ok(await until(async () => { await p.reload(); await p.waitForTimeout(700); await pickPP01(); return /Reachable/.test(await p.locator('[data-test=printer-row]', { hasText: 'E2E Counter' }).locator('[data-test=printer-status]').innerText().catch(() => '')); }, 45000), 'printer shows "Reachable" after the app checks it');
 
   // test print reaches the fake printer
   const before = slips;
