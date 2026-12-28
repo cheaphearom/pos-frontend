@@ -30,9 +30,9 @@ let fails = 0; const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + ms
   // the store setting, on the Stores page
   await adm.goto(W + '/stores'); await adm.waitForTimeout(1000);
   await adm.locator('.st-card', { hasText: 'PP01' }).first().click(); await adm.waitForTimeout(800);
-  if (!(await adm.locator('[data-test=kitchen-on-pay]').count())) await adm.getByText('Kitchen ticket (no prices)').click();
-  ok(await adm.locator('[data-test=kitchen-on-pay]').count() === 1, 'Stores: "print the kitchen tickets on Pay" switch under Kitchen ticket');
-  await adm.locator('[data-test=kitchen-on-pay]').scrollIntoViewIfNeeded();
+  if (!(await adm.locator('[data-test=kitchen-when]').count())) await adm.getByText('Kitchen ticket (no prices)').click();
+  ok(await adm.locator('[data-test=kitchen-when]').getByText('When Pay is pressed').count() === 1, 'Stores: "When Pay is pressed" choice under Kitchen ticket');
+  await adm.locator('[data-test=kitchen-when]').scrollIntoViewIfNeeded();
   if (OUT) await adm.screenshot({ path: OUT + 'kp-1-store-setting.png' });
   await adm.keyboard.press('Escape');
 
