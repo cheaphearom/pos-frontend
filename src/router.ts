@@ -80,6 +80,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'stores', component: () => import('./views/StoresView.vue'), meta: { title: 'Stores', perm: 'stores' } },
       { path: 'zones', component: () => import('./views/ZonesView.vue'), meta: { title: 'Zones', perm: 'stores' } },
       { path: 'printers', component: () => import('./views/PrintersView.vue'), meta: { title: 'Printers', roles: M } },
+      { path: 'tills', component: () => import('./views/TillsView.vue'), meta: { title: 'Tills', roles: M } },
       { path: 'store-groups', component: () => import('./views/StoreGroupsView.vue'), meta: { title: 'Store groups', perm: 'pricing' } },
       { path: 'price-groups', component: () => import('./views/PriceGroupsView.vue'), meta: { title: 'Price groups', perm: 'pricing' } },
       { path: 'delivery-partners', component: () => import('./views/PartnersView.vue'), meta: { title: 'Delivery partners', perm: 'pricing' } },

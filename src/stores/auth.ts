@@ -28,6 +28,14 @@ export const useAuth = defineStore('auth', () => {
     await loadMe();
   }
 
+  /** Sign in on a set-up till: tap name, type PIN. Returns the till's store id. */
+  async function pinLogin(tillToken: string, userId: string, pin: string) {
+    const t = await api.post('/auth/pin-login', { tillToken, userId, pin });
+    tokens.set(t.accessToken, t.refreshToken);
+    await loadMe();
+    return t.storeId as string;
+  }
+
   async function loadMe() {
     if (!tokens.access) return null;
     try {
@@ -55,7 +63,7 @@ export const useAuth = defineStore('auth', () => {
     cache.clear();
   }
 
-  return { user, isLoggedIn, role, isAdmin, isManager, can, has, login, loadMe, logout, clear };
+  return { user, isLoggedIn, role, isAdmin, isManager, can, has, login, pinLogin, loadMe, logout, clear };
 });
 
 const ME = 'pos.me';

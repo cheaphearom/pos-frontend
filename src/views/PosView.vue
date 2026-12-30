@@ -37,6 +37,7 @@ import { applyPromotions, promosForMember, type PromoRule } from '@shared/promot
 import { couponForLines, type CouponRule } from '@shared/coupons';
 import { enqueue, loadQueue, queue, removeFromQueue, reportNow, retryQueued, syncingQueue, syncQueue } from '@/pos/queue';
 import { nextOfflineSeq, offlineReceiptNo, tillCode, tillId } from '@/pos/till';
+import { AUTO_LOCK_MINUTES, forgetTill, setUpTill, tillSetup } from '@/pos/tillSetup';
 import { uuid } from '@/pos/uuid';
 import { findPartnerOrder, forgetPartnerOrder, localPartnerOrder, rememberPartnerOrder } from '@/pos/partnerOrders';
 import { displayChannel, openDisplayWindow, slidesKey, type DisplayState, type PaymentProgress } from '@/pos/display';
@@ -1791,6 +1792,75 @@ async function logout() {
   await auth.logout();
   router.push('/login');
 }
+
+// PIN sign-in: a set-up till locks back to the PIN screen (Lock button, or after a few idle minutes).
+/** This device is a till for the store on screen */
+const isTill = computed(() => !!tillSetup.value && tillSetup.value.store.id === app.currentStoreId);
+async function lock(auto = false) {
+  // an open sale is put on hold under this cashier's name; the next cashier starts with an empty cart
+  if (cart.lines.length) hold();
+  await auth.logout();
+  router.push('/login');
+  if (auto) notify.info('Till locked', `No activity for ${AUTO_LOCK_MINUTES} minutes`);
+}
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+function armIdle() {
+  clearTimeout(idleTimer);
+  if (!isTill.value) return;
+  idleTimer = setTimeout(() => {
+    // never lock in the middle of a payment: wait for the next idle period
+    if (payment.value || paying.value) return armIdle();
+    lock(true);
+  }, AUTO_LOCK_MINUTES * 60_000);
+}
+const IDLE_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
+onMounted(() => { IDLE_EVENTS.forEach((e) => window.addEventListener(e, armIdle, { passive: true })); armIdle(); });
+onBeforeUnmount(() => { clearTimeout(idleTimer); IDLE_EVENTS.forEach((e) => window.removeEventListener(e, armIdle)); });
+watch(isTill, armIdle);
+
+// A manager sets this device up as a till for the store (then cashiers sign in with name + PIN)
+const tillDlg = ref(false);
+const tillForm = reactive({ name: '', busy: false });
+function openTill() {
+  tillForm.name = isTill.value ? tillSetup.value!.name : "Counter 1";
+  tillDlg.value = true;
+}
+async function saveTill() {
+  if (!app.currentStoreId || !tillForm.name.trim()) return;
+  tillForm.busy = true;
+  try {
+    const s = await setUpTill(app.currentStoreId, tillForm.name.trim());
+    tillDlg.value = false;
+    notify.success('Till set up', `"${s.name}" for ${s.store.code}: cashiers now sign in here with their name and PIN`);
+  } catch (e) { notify.error(e); } finally { tillForm.busy = false; }
+}
+async function removeTill() {
+  if (!tillSetup.value || !confirm(`Stop using this device as till "${tillSetup.value.name}"? It goes back to email sign-in.`)) return;
+  tillForm.busy = true;
+  try {
+    await api.post(`/tills/${tillSetup.value.tillId}/remove`).catch((e) => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
+    forgetTill();
+    tillDlg.value = false;
+    notify.success('Till removed', 'This device uses email sign-in again');
+  } catch (e) { notify.error(e); } finally { tillForm.busy = false; }
+}
+
+// A cashier changes their own till PIN
+const pinDlg = ref(false);
+const pinForm = reactive({ current: '', next: '', again: '', busy: false });
+const digits4 = (v: string) => v.replace(/\D/g, '').slice(0, 4);
+async function savePin() {
+  if (!/^\d{4}$/.test(pinForm.next)) return notify.error('The new PIN must be 4 digits');
+  if (pinForm.next !== pinForm.again) return notify.error('The two new PINs do not match');
+  pinForm.busy = true;
+  try {
+    await api.post('/auth/change-pin', { ...(pinForm.current && { currentPin: pinForm.current }), newPin: pinForm.next });
+    if (auth.user) auth.user.hasPin = true;
+    pinDlg.value = false;
+    notify.success('PIN changed', 'Use the new PIN next time you sign in on a till');
+  } catch (e) { notify.error(e); } finally { pinForm.busy = false; }
+}
+function openPin() { Object.assign(pinForm, { current: '', next: '', again: '', busy: false }); pinDlg.value = true; }
 </script>
 
 <template>
@@ -1801,7 +1871,7 @@ async function logout() {
       <span class="logo" aria-hidden="true"><img src="/favicon.svg" alt="" /></span>
       <div class="title">
         <b>{{ store?.name }}</b>
-        <span class="who"><i class="pi pi-user" /> {{ auth.user?.fullName }}</span>
+        <button type="button" class="who who-btn" v-tooltip.bottom="'Change my till PIN'" data-test="my-pin" @click="openPin"><i class="pi pi-user" /> {{ auth.user?.fullName }}</button>
       </div>
       <Select v-if="app.stores.length > 1" v-model="app.currentStoreId" :options="app.stores" option-label="code" option-value="id" size="small" :disabled="cart.lines.length > 0" />
       <span class="net" :class="online ? 'on' : 'off'" role="status"><i class="dot" />{{ online ? 'Online' : 'OFFLINE' }}</span>
@@ -1831,7 +1901,10 @@ async function logout() {
       <Button v-if="canFullscreen" :icon="fullscreen ? 'pi pi-window-minimize' : 'pi pi-window-maximize'" text rounded :severity="fullscreen ? undefined : 'secondary'"
         :aria-label="fullscreen ? 'Exit full screen' : 'Full screen'" :aria-pressed="fullscreen" v-tooltip.bottom="fullscreen ? 'Exit full screen (Esc)' : 'Full screen'" data-test="pos-fullscreen" @click="toggleFullscreen" />
       <LangSwitch />
-      <Button icon="pi pi-sign-out" text rounded severity="secondary" aria-label="Log out" v-tooltip.bottom="'Log out'" @click="logout" />
+      <Button v-if="auth.isManager" :icon="isTill ? 'pi pi-desktop' : 'pi pi-th-large'" :label="isTill ? tillSetup!.name : 'Set up as till'" size="small" text severity="secondary"
+        v-tooltip.bottom="isTill ? 'This device is a till: cashiers sign in with name + PIN' : 'Use this device as a till for this store: cashiers sign in with their name and PIN'" data-test="till-setup" @click="openTill" />
+      <Button v-if="isTill" icon="pi pi-lock" label="Lock" size="small" severity="secondary" outlined v-tooltip.bottom="'Back to the PIN screen for the next cashier (an open sale goes on hold)'" data-test="till-lock" @click="lock()" />
+      <Button v-else icon="pi pi-sign-out" text rounded severity="secondary" aria-label="Log out" v-tooltip.bottom="'Log out'" @click="logout" />
     </header>
 
     <div class="body">
@@ -2016,6 +2089,27 @@ async function logout() {
       </div>
     </Dialog>
     <PosOptions v-model:visible="optDlg" :product="optProduct" :groups="optGroupsFor" :currency="cur" @add="onOptionsChosen" />
+    <Dialog v-model:visible="tillDlg" header="Use this device as a till" modal :style="{ width: '440px' }" :breakpoints="{ '560px': '95vw' }" data-test="till-dlg">
+      <form class="stack" @submit.prevent="saveTill">
+        <div class="small muted">Cashiers of <b>{{ store?.code }} {{ store?.name }}</b> will sign in here by tapping their name and typing their 4-digit PIN. No email needed. Set PINs on the Users page.</div>
+        <div class="field"><label for="till-name">Till name *</label><InputText id="till-name" v-model="tillForm.name" maxlength="80" placeholder="e.g. Counter 1" required data-test="till-name" /></div>
+        <div class="small muted">The till locks back to the PIN screen with <b>Lock</b>, or after {{ AUTO_LOCK_MINUTES }} minutes without use. Remove lost devices on the Tills page.</div>
+        <div class="row" style="justify-content: space-between">
+          <Button v-if="isTill" label="Stop using as till" icon="pi pi-trash" severity="danger" text :loading="tillForm.busy" @click="removeTill" />
+          <span v-else />
+          <Button type="submit" :label="isTill ? 'Save' : 'Set up'" icon="pi pi-check" :loading="tillForm.busy" data-test="till-save" />
+        </div>
+      </form>
+    </Dialog>
+    <Dialog v-model:visible="pinDlg" header="My till PIN" modal :style="{ width: '380px' }" :breakpoints="{ '480px': '95vw' }" data-test="pin-dlg">
+      <form class="stack" @submit.prevent="savePin">
+        <div class="small muted">Your 4-digit PIN for signing in on tills (tap your name, type the PIN).</div>
+        <div v-if="auth.user?.hasPin" class="field"><label>Current PIN</label><InputText v-model="pinForm.current" type="password" inputmode="numeric" maxlength="4" autocomplete="off" required @input="pinForm.current = digits4(pinForm.current)" /></div>
+        <div class="field"><label>New PIN</label><InputText v-model="pinForm.next" type="password" inputmode="numeric" maxlength="4" autocomplete="off" required data-test="pin-new" @input="pinForm.next = digits4(pinForm.next)" /></div>
+        <div class="field"><label>New PIN again</label><InputText v-model="pinForm.again" type="password" inputmode="numeric" maxlength="4" autocomplete="off" required data-test="pin-again" @input="pinForm.again = digits4(pinForm.again)" /></div>
+        <div class="row" style="justify-content: flex-end"><Button type="submit" label="Save PIN" icon="pi pi-check" :loading="pinForm.busy" data-test="pin-save" /></div>
+      </form>
+    </Dialog>
     <PosPayment v-model:visible="payment" :parts="payParts" :amount-due="amountDue" :currency="cur" :busy="paying" :store-id="app.currentStoreId!" :khqr-enabled="!!(store as any)?.khqrAccountId" :wallet-card="cart.wallet" :voucher="cart.voucher" :khr-rate="khrRate" :partner="cart.partner" @pay="complete" @progress="payProgress = $event" />
 
     <!-- Receipt after sale -->
@@ -2565,6 +2659,8 @@ async function logout() {
 </template>
 
 <style scoped>
+.who-btn { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.who-btn:hover { text-decoration: underline; }
 .khr-total { font-weight: 700; color: var(--text-2); }
 .pos-screen { height: calc(100vh / var(--pos-zoom, 1)); height: calc(100dvh / var(--pos-zoom, 1)); display: flex; flex-direction: column; background: var(--bg); }
 

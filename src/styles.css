@@ -167,3 +167,8 @@ body.admin-ui .p-drawer-right .p-drawer-content > * { animation: admin-rise .45s
   body.admin-ui .p-dialog, body.admin-ui .p-dialog *, body.admin-ui .p-drawer { animation: none !important; transition: none !important; }
 }
 
+
+/* Notifications: the container can be stretched when it moves (bottom-left on the POS, top-right elsewhere);
+   only the messages themselves take taps, never the empty area around them. */
+.p-toast { pointer-events: none; }
+.p-toast .p-toast-message { pointer-events: auto; }
