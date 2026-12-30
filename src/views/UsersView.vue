@@ -205,7 +205,7 @@ onMounted(() => { list.load(); loadZones(); });
           <label>Till PIN{{ !form.email.trim() && !form.hasPin ? ' *' : '' }}
             <Tag v-if="form.hasPin && !form.removePin" :value="form.pinLocked ? 'Locked (too many wrong PINs)' : 'Has a PIN'" :severity="form.pinLocked ? 'danger' : 'info'" class="pin-tag" /></label>
           <div class="row" style="gap: 8px">
-            <InputText v-model="form.pin" inputmode="numeric" maxlength="4" pattern="\d{4}" autocomplete="off" :placeholder="form.hasPin ? 'New PIN to reset' : '4 digits'" style="width: 160px; letter-spacing: 6px"
+            <InputText v-model="form.pin" inputmode="numeric" maxlength="4" pattern="\d{4}" autocomplete="off" :placeholder="form.hasPin ? 'New PIN' : '4 digits'" style="width: 140px" :class="{ 'pin-in': !!form.pin }"
               :required="!form.email.trim() && !form.hasPin" data-test="user-pin-input" @input="form.pin = form.pin.replace(/\D/g, '').slice(0, 4); form.removePin = false" />
             <Button v-if="form.hasPin && form.email.trim()" :label="form.removePin ? 'PIN will be removed' : 'Remove PIN'" size="small" severity="secondary" :outlined="!form.removePin" text
               @click="form.removePin = !form.removePin; form.pin = ''" />
@@ -285,6 +285,7 @@ onMounted(() => { list.load(); loadZones(); });
 
 <style scoped>
 .pin-tag { margin-left: 6px; font-size: 11px; padding: 1px 6px; }
+.pin-in { letter-spacing: 6px; }
 .perm { gap: 8px; margin: 3px 0; font-size: 14px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .err { color: var(--p-red-500); }
