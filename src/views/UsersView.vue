@@ -41,24 +41,33 @@ const storesText = (u: any) => [...(u.zones ?? []), ...u.stores.map((s: any) => 
 
 const dialog = ref(false);
 const saving = ref(false);
-const empty = () => ({ id: '', email: '', fullName: '', phone: '', password: '', role: 'CASHIER' as Role, storeIds: [] as string[], zones: [] as string[], permissions: [] as string[], isActive: true });
+const empty = () => ({ id: '', email: '', fullName: '', phone: '', password: '', role: 'CASHIER' as Role, storeIds: [] as string[], zones: [] as string[], permissions: [] as string[], isActive: true,
+  pin: '', hasPin: false, pinLocked: false, removePin: false, hadEmail: false });
+/** Cashiers and store managers can sign in on a set-up till with a 4-digit PIN */
+const pinRole = (r: Role) => r === 'CASHIER' || r === 'STORE_MANAGER';
+/** A cashier may have no email: they sign in on tills with name + PIN only */
+const emailNeeded = computed(() => form.role !== 'CASHIER');
+const passwordNeeded = computed(() => !!form.email.trim() && !form.hadEmail);
 const form = reactive(empty());
 
 function open(u?: any) {
-  Object.assign(form, u ? { ...u, phone: u.phone ?? '', password: '', storeIds: u.stores.map((s: any) => s.id), zones: [...(u.zones ?? [])], permissions: [...(u.permissions ?? [])] } : { ...empty(), storeIds: app.currentStoreId ? [app.currentStoreId] : [] });
+  Object.assign(form, u ? { ...u, email: u.email ?? '', hadEmail: !!u.email, pin: '', removePin: false, phone: u.phone ?? '', password: '', storeIds: u.stores.map((s: any) => s.id), zones: [...(u.zones ?? [])], permissions: [...(u.permissions ?? [])] } : { ...empty(), storeIds: app.currentStoreId ? [app.currentStoreId] : [] });
   dialog.value = true;
 }
 async function save() {
   saving.value = true;
   try {
+    if (form.pin && !/^\d{4}$/.test(form.pin)) throw new Error('The PIN must be 4 digits');
     const body: any = {
-      email: form.email, fullName: form.fullName, phone: form.phone || undefined, role: form.role,
+      ...(form.email.trim() && { email: form.email.trim() }), fullName: form.fullName, phone: form.phone || undefined, role: form.role,
       storeIds: allStores(form.role) ? [] : form.storeIds,
       ...(canZones.value && { zones: form.role === 'STORE_MANAGER' ? form.zones : [] }),
       // only a super admin gives permissions, and only to admins
       ...(auth.isAdmin && { permissions: form.role === 'ADMIN' ? form.permissions : [] }),
     };
     if (form.password) body.password = form.password;
+    if (pinRole(form.role) && form.pin) body.pin = form.pin;
+    else if (form.removePin) body.pin = '';
     if (form.id) await api.patch(`/users/${form.id}`, { ...body, isActive: form.isActive });
     else await api.post('/users', body);
     notify.success('User saved', form.fullName);
@@ -168,7 +177,7 @@ onMounted(() => { list.load(); loadZones(); });
       <DataTable :value="list.rows.value" lazy paginator :rows="list.page.rows" :first="list.page.first" :total-records="list.total.value"
         :loading="list.loading.value" size="small" @page="list.onPage" @row-click="open($event.data)" :row-class="() => 'clickable'">
         <Column header="Name">
-          <template #body="{ data }">{{ data.fullName }} <Tag v-if="!data.isActive" value="inactive" severity="secondary" /><div class="small muted">{{ data.email }}</div></template>
+          <template #body="{ data }">{{ data.fullName }} <Tag v-if="!data.isActive" value="inactive" severity="secondary" /><Tag v-if="data.hasPin" :value="data.pinLocked ? 'PIN locked' : 'PIN'" :severity="data.pinLocked ? 'danger' : 'info'" icon="pi pi-th-large" class="pin-tag" data-test="user-pin" /><div class="small muted">{{ data.email ?? 'No email · signs in on tills with PIN' }}</div></template>
         </Column>
         <Column header="Role"><template #body="{ data }"><Tag :value="ROLE_LABEL[data.role as Role]" :severity="severity[data.role as Role]" /></template></Column>
         <Column header="Stores"><template #body="{ data }"><span data-test="user-stores">{{ allStores(data.role) ? 'All stores' : storesText(data) }}</span><div v-if="data.role === 'ADMIN'" class="small muted" data-test="user-perms">{{ data.permissions?.length ? data.permissions.map(permLabel).join(' · ') : 'Store manager rights only' }}</div></template></Column>
@@ -182,11 +191,26 @@ onMounted(() => { list.load(); loadZones(); });
           <div class="field"><label>Full name *</label><InputText v-model="form.fullName" required /></div>
           <div class="field"><label>Phone</label><InputText v-model="form.phone" /></div>
         </div>
-        <div class="field"><label>Email *</label><InputText v-model="form.email" type="email" required /></div>
         <div class="field">
-          <label>{{ form.id ? 'New password' : 'Password *' }}</label>
-          <Password v-model="form.password" :required="!form.id" toggle-mask fluid :input-props="{ autocomplete: 'new-password', minlength: 8 }" />
-          <span class="hint">{{ form.id ? 'Leave empty to keep the current password. ' : '' }}At least 8 characters.</span>
+          <label>Email{{ emailNeeded ? ' *' : '' }}</label>
+          <InputText v-model="form.email" type="email" :required="emailNeeded" data-test="user-email" />
+          <span v-if="!emailNeeded" class="hint">Not needed for a cashier: without an email they sign in on tills with their name and PIN only (not the portal).</span>
+        </div>
+        <div v-if="form.email.trim()" class="field">
+          <label>{{ passwordNeeded ? 'Password *' : 'New password' }}</label>
+          <Password v-model="form.password" :required="passwordNeeded" toggle-mask fluid :input-props="{ autocomplete: 'new-password', minlength: 8 }" />
+          <span class="hint">{{ passwordNeeded ? '' : 'Leave empty to keep the current password. ' }}At least 8 characters.</span>
+        </div>
+        <div v-if="pinRole(form.role)" class="field" data-test="user-pin-field">
+          <label>Till PIN{{ !form.email.trim() && !form.hasPin ? ' *' : '' }}
+            <Tag v-if="form.hasPin && !form.removePin" :value="form.pinLocked ? 'Locked (too many wrong PINs)' : 'Has a PIN'" :severity="form.pinLocked ? 'danger' : 'info'" class="pin-tag" /></label>
+          <div class="row" style="gap: 8px">
+            <InputText v-model="form.pin" inputmode="numeric" maxlength="4" pattern="\d{4}" autocomplete="off" :placeholder="form.hasPin ? 'New PIN to reset' : '4 digits'" style="width: 160px; letter-spacing: 6px"
+              :required="!form.email.trim() && !form.hasPin" data-test="user-pin-input" @input="form.pin = form.pin.replace(/\D/g, '').slice(0, 4); form.removePin = false" />
+            <Button v-if="form.hasPin && form.email.trim()" :label="form.removePin ? 'PIN will be removed' : 'Remove PIN'" size="small" severity="secondary" :outlined="!form.removePin" text
+              @click="form.removePin = !form.removePin; form.pin = ''" />
+          </div>
+          <span class="hint">4 digits, typed on a set-up till after tapping their name. {{ form.hasPin ? 'Typing a new PIN also unlocks it.' : '' }} They can change it on the till.</span>
         </div>
         <div class="form-2">
           <div class="field"><label>Role *</label><Select v-model="form.role" :options="roleOptions" option-label="label" option-value="value" :disabled="form.id === auth.user?.id" /></div>
@@ -260,6 +284,7 @@ onMounted(() => { list.load(); loadZones(); });
 </template>
 
 <style scoped>
+.pin-tag { margin-left: 6px; font-size: 11px; padding: 1px 6px; }
 .perm { gap: 8px; margin: 3px 0; font-size: 14px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .err { color: var(--p-red-500); }

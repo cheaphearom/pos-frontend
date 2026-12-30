@@ -10,6 +10,8 @@ import { computed, nextTick, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuth } from '@/stores/auth';
 import { useApp } from '@/stores/app';
+import TillPinScreen from '@/components/TillPinScreen.vue';
+import { tillSetup } from '@/pos/tillSetup';
 
 const auth = useAuth();
 const app = useApp();
@@ -20,6 +22,10 @@ const password = ref('');
 const error = ref('');
 const loading = ref(false);
 const dark = useDark();
+/** A set-up till shows the PIN screen; "Sign in with email" (or ?email=1) shows the email form */
+const mode = ref<'pin' | 'email'>(tillSetup.value && route.query.email !== '1' ? 'pin' : 'email');
+const notice = ref('');
+function useEmail(message?: string) { notice.value = message ?? ''; mode.value = 'email'; }
 
 // On-screen keyboard (touchscreen tills): types into the email or password box, whichever was tapped last
 const touch = useTouchKeyboard();
@@ -72,7 +78,8 @@ async function submit() {
     </aside>
 
     <main class="side">
-      <form class="box" @submit.prevent="submit">
+      <div v-if="mode === 'pin'" class="box pin-box"><TillPinScreen @email="useEmail" /></div>
+      <form v-else class="box" @submit.prevent="submit">
         <div class="top">
           <div class="logo small"><img src="/favicon.svg" alt="" /></div>
           <div class="tools">
@@ -85,6 +92,7 @@ async function submit() {
           <h1>Welcome back</h1>
           <p class="muted">Sign in to manage your stores</p>
         </div>
+        <Message v-if="notice" severity="warn" :closable="false" data-test="login-notice">{{ notice }}</Message>
         <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
         <div class="field">
           <label for="email">Email</label>
@@ -100,14 +108,17 @@ async function submit() {
             :input-props="{ inputmode: touch ? 'none' : 'text' }" :input-class="{ active: touch && field === 'password' }" @focus="focusField('password')" @click="focusField('password')" />
         </div>
         <Button type="submit" label="Sign in" icon="pi pi-arrow-right" icon-pos="right" :loading="loading" class="w-full signin" />
+        <a v-if="tillSetup" href="#" class="small pin-link" data-test="back-to-pin" @click.prevent="notice = ''; mode = 'pin'"><i class="pi pi-th-large" /> Back to PIN sign-in ({{ tillSetup.name }})</a>
       </form>
       <p class="copy">{{ COPYRIGHT }}</p>
-      <TouchKeyboard v-if="touch && kbOpen" v-model="typed" class="kb" :enter-label="field === 'email' ? 'Next' : 'Sign in'" @enter="kbEnter" @close="kbOpen = false" />
+      <TouchKeyboard v-if="mode === 'email' && touch && kbOpen" v-model="typed" class="kb" :enter-label="field === 'email' ? 'Next' : 'Sign in'" @enter="kbEnter" @close="kbOpen = false" />
     </main>
   </div>
 </template>
 
 <style scoped>
+.pin-box { max-width: 600px; }
+.pin-link { text-align: center; }
 .login { min-height: 100vh; display: grid; grid-template-columns: minmax(360px, 5fr) 6fr; background: var(--bg); }
 
 /* Left: coffee panel */

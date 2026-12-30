@@ -6,7 +6,10 @@ export interface StoreRef { id: string; code: string; name: string }
 
 export interface Me {
   id: string;
-  email: string;
+  /** Empty for a PIN-only cashier */
+  email: string | null;
+  /** Has a 4-digit PIN for signing in on a set-up till */
+  hasPin?: boolean;
   fullName: string;
   role: Role;
   stores: StoreRef[];
