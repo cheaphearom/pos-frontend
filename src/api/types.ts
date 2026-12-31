@@ -28,6 +28,12 @@ export interface Store extends StoreRef {
   externalId?: string | null;
   address?: string | null;
   phone?: string | null;
+  /** Receipt header (tax / GDT) */
+  receiptCompany?: string | null;
+  receiptCompanyKm?: string | null;
+  vatTin?: string | null;
+  receiptAddress?: string | null;
+  isFranchise?: boolean;
   currency: string;
   taxRate: string;
   isActive: boolean;
