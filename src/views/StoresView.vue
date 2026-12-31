@@ -21,7 +21,7 @@ const loading = ref(false);
 const storesDlg = ref(false);
 const dialog = ref(false);
 const saving = ref(false);
-const empty = () => ({ id: '', code: '', name: '', externalId: '', address: '', phone: '', currency: 'USD', taxPercent: 10, isActive: true, khqrAccountId: '', khqrMerchantName: '', khqrCity: '', khqrMerchantId: '', khqrBank: '', hasKitchen: false, onlineOrdering: false, printAuto: false, printCustomer: true, printCashierCopy: false, printKitchen: false, printKitchenOnPay: false, printKitchenOnSend: false, kitchenPerItem: false, kitchenStations: [] as Station[], cashierMaxDiscountPercent: 10, refundNeedsApproval: true, voidNeedsApproval: true, khrOn: true, khrRate: 4100 as number | null, cashOutNeedsApproval: true, copyProductsFrom: null as string | null, partnerIds: null as string[] | null });
+const empty = () => ({ id: '', code: '', name: '', externalId: '', address: '', phone: '', receiptCompany: '', receiptCompanyKm: '', vatTin: '', receiptAddress: '', isFranchise: false, currency: 'USD', taxPercent: 10, isActive: true, khqrAccountId: '', khqrMerchantName: '', khqrCity: '', khqrMerchantId: '', khqrBank: '', hasKitchen: false, onlineOrdering: false, printAuto: false, printCustomer: true, printCashierCopy: false, printKitchen: false, printKitchenOnPay: false, printKitchenOnSend: false, kitchenPerItem: false, kitchenStations: [] as Station[], cashierMaxDiscountPercent: 10, refundNeedsApproval: true, voidNeedsApproval: true, khrOn: true, khrRate: 4100 as number | null, cashOutNeedsApproval: true, copyProductsFrom: null as string | null, partnerIds: null as string[] | null });
 const form = reactive(empty());
 const kitchenWhenOptions = [{ label: 'After the sale', value: 'sale' }, { label: 'When Pay is pressed', value: 'pay' }, { label: 'Send order button', value: 'send' }];
 /** When kitchen / bar tickets print: after the sale, when Pay is pressed, or with the till's Send order button */
@@ -59,7 +59,7 @@ async function load() {
   } catch (e) { notify.error(e); } finally { loading.value = false; }
 }
 function open(s?: Store) {
-  Object.assign(form, s ? { ...empty(), ...Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v ?? ''])), taxPercent: Number(s.taxRate) * 100, cashierMaxDiscountPercent: Number((s as any).cashierMaxDiscountPercent ?? 10), refundNeedsApproval: (s as any).refundNeedsApproval !== false, voidNeedsApproval: (s as any).voidNeedsApproval !== false, khrOn: !!(s as any).khrRate, khrRate: (s as any).khrRate || 4100, cashOutNeedsApproval: (s as any).cashOutNeedsApproval !== false, kitchenStations: JSON.parse(JSON.stringify((s as any).kitchenStations ?? [])), partnerIds: [...((s as any).partnerIds ?? [])] } : { ...empty(), partnerIds: partners.value.filter((p) => p.isActive).map((p) => p.id) });
+  Object.assign(form, s ? { ...empty(), ...Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v ?? ''])), taxPercent: Number(s.taxRate) * 100, cashierMaxDiscountPercent: Number((s as any).cashierMaxDiscountPercent ?? 10), refundNeedsApproval: (s as any).refundNeedsApproval !== false, isFranchise: !!(s as any).isFranchise, voidNeedsApproval: (s as any).voidNeedsApproval !== false, khrOn: !!(s as any).khrRate, khrRate: (s as any).khrRate || 4100, cashOutNeedsApproval: (s as any).cashOutNeedsApproval !== false, kitchenStations: JSON.parse(JSON.stringify((s as any).kitchenStations ?? [])), partnerIds: [...((s as any).partnerIds ?? [])] } : { ...empty(), partnerIds: partners.value.filter((p) => p.isActive).map((p) => p.id) });
   dialog.value = true;
 }
 function addStation() {
@@ -69,12 +69,33 @@ function addStation() {
 const takenBy = (st: Station, catId: string) => form.kitchenStations.find((x) => x !== st && x.categoryIds.includes(catId))?.name;
 const stationCats = (st: Station) => categories.value.map((c) => ({ ...c, label: takenBy(st, c.id) ? `${c.name} (in ${takenBy(st, c.id) || 'another station'})` : c.name, disabled: !!takenBy(st, c.id) }));
 
+/** Receipt header for tax (GDT): company name as on the patent, VAT TIN, patent address */
+const RECEIPT_KEYS = ['receiptCompany', 'receiptCompanyKm', 'vatTin', 'receiptAddress'] as const;
+const receiptBody = () => ({ ...Object.fromEntries(RECEIPT_KEYS.map((k) => [k, String(form[k] ?? '').trim() || null])), isFranchise: !!form.isFranchise });
+/** Copy the receipt header to other stores (e.g. every BROWN-owned store shares the company name and VAT TIN) */
+const copyDlg = ref(false);
+const copyTo = ref<string[]>([]);
+const copying = ref(false);
+const copyTargets = computed(() => rows.value.filter((r) => r.isActive && r.id !== form.id && !(r as any).isFranchise));
+function openCopy() { copyTo.value = []; copyDlg.value = true; }
+async function copyReceipt() {
+  copying.value = true;
+  try {
+    const { isFranchise, ...header } = receiptBody();
+    for (const id of copyTo.value) await api.patch(`/stores/${id}`, header);
+    notify.success('Receipt details copied', `${copyTo.value.length} store${copyTo.value.length === 1 ? '' : 's'}`);
+    copyDlg.value = false;
+    await load();
+  } catch (e) { notify.error(e); } finally { copying.value = false; }
+}
+
 async function save() {
   if (form.printKitchen && form.kitchenStations.some((st) => !st.name.trim())) return notify.error('Give every kitchen station a name');
   saving.value = true;
   try {
     const body = {
       code: form.code.toUpperCase(), name: form.name, externalId: form.externalId.trim() || null, address: form.address || undefined, phone: form.phone || undefined,
+      ...receiptBody(),
       currency: form.currency.toUpperCase(), taxRate: Number((form.taxPercent / 100).toFixed(4)),
       khqrAccountId: form.khqrAccountId || null, khqrMerchantName: form.khqrMerchantName || null, khqrCity: form.khqrCity || null,
       khqrMerchantId: form.khqrMerchantId || null, khqrBank: form.khqrBank || null, hasKitchen: !!form.hasKitchen, onlineOrdering: !!form.onlineOrdering,
@@ -188,6 +209,19 @@ onMounted(() => {
           Order page: <a :href="`/order/${form.code}`" target="_blank">{{ origin }}/order/{{ form.code }}</a>
           <Button v-if="form.id" label="Print table QR codes" icon="pi pi-qrcode" size="small" text @click="openQr" />
         </div>
+        <h3 style="margin: 8px 0 0">Receipt header (tax / GDT)</h3>
+        <div class="receipt-hdr" data-test="receipt-header">
+          <label class="row"><ToggleSwitch v-model="form.isFranchise" data-test="is-franchise" /> Franchise store <span class="small muted">· the receipt shows the franchisee's company, VAT TIN and patent address</span></label>
+          <div class="form-2">
+            <div class="field"><label>{{ form.isFranchise ? "Franchisee's company name" : 'Company name' }} (patent)</label><InputText v-model="form.receiptCompany" maxlength="150" placeholder="e.g. BROWN Coffee Co., Ltd." data-test="receipt-company" /></div>
+            <div class="field"><label>Company name in Khmer</label><InputText v-model="form.receiptCompanyKm" maxlength="150" class="km" data-test="receipt-company-km" /></div>
+          </div>
+          <div class="field"><label>VAT TIN</label><InputText v-model="form.vatTin" maxlength="30" placeholder="e.g. L001-104000002" data-test="vat-tin" /></div>
+          <div class="field"><label>Address on the patent</label><InputText v-model="form.receiptAddress" maxlength="500" :placeholder="form.address ? 'Empty = the store address' : ''" data-test="receipt-address" /><span class="hint">Printed under the VAT TIN. The store's own address and phone print at the bottom of the receipt.</span></div>
+          <div v-if="form.id && !form.isFranchise" class="row" style="justify-content: flex-end">
+            <Button label="Copy to other stores…" icon="pi pi-copy" size="small" text data-test="receipt-copy" @click="openCopy" />
+          </div>
+        </div>
         <h3 style="margin: 8px 0 0">Printing after each sale</h3>
         <label class="row"><ToggleSwitch v-model="form.printAuto" /> Print automatically after payment (no Print button)</label>
         <div class="row" style="flex-wrap: wrap; gap: 6px 18px">
@@ -271,6 +305,14 @@ onMounted(() => {
       </div>
     </Dialog>
   </div>
+  <Dialog v-model:visible="copyDlg" header="Copy receipt header to other stores" modal :style="{ width: '480px' }" :breakpoints="{ '600px': '95vw' }" data-test="receipt-copy-dlg">
+    <div class="stack">
+      <div class="small muted">Copies the company name, Khmer name, VAT TIN and patent address of <b>{{ form.code }}</b> to the stores you choose. Franchise stores are not listed: they keep their own details. Save this store first if you just changed them.</div>
+      <MultiSelect v-model="copyTo" :options="copyTargets" :option-label="(r: Store) => `${r.code} · ${r.name}`" option-value="id" filter display="chip" :max-selected-labels="6" placeholder="Choose stores" fluid data-test="receipt-copy-stores" />
+      <div class="row" style="gap: 12px"><a href="#" class="small" @click.prevent="copyTo = copyTargets.map((r) => r.id)">All BROWN stores ({{ copyTargets.length }})</a><a href="#" class="small" @click.prevent="copyTo = []">None</a></div>
+      <div class="row" style="justify-content: flex-end"><Button label="Copy" icon="pi pi-check" :disabled="!copyTo.length" :loading="copying" data-test="receipt-copy-go" @click="copyReceipt" /></div>
+    </div>
+  </Dialog>
 </template>
 
 <style>
@@ -288,6 +330,7 @@ onMounted(() => {
 </style>
 
 <style scoped>
+.receipt-hdr { display: flex; flex-direction: column; gap: 8px; }
 .stations { background: var(--bg); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; }
 .station { display: grid; grid-template-columns: 150px 1fr auto; gap: 8px; align-items: center; }
 .station .st-cats { min-width: 0; }
